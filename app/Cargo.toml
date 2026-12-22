@@ -1,0 +1,12 @@
+[package]
+name = "potard-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "potard"
+path = "src/main.rs"
+
+[dependencies]
+potard-core.workspace = true

@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = ["crates/potard-core", "crates/potard-hid", "crates/potard-win", "app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+repository = "https://github.com/jeanBarbaroux/potard"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+crossbeam-channel = "0.5"
+tempfile = "3"
+potard-core = { path = "crates/potard-core" }
+potard-hid = { path = "crates/potard-hid" }
+potard-win = { path = "crates/potard-win" }

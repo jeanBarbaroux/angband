@@ -31,7 +31,7 @@ Ce n'est **pas** un fork : ni de l'officiel, ni de l'édition communautaire `nvd
 
 ## Contraintes
 
-- Matériel : PCPanel Pro (HID USB) — 5 potards cliquables, 4 sliders, LEDs RGB (potards, sliders, étiquettes de sliders, logo). Numéro de série de l'appareil de Jean : `5743E7333130`.
+- Matériel : PCPanel Pro (HID USB) — 5 potards cliquables, 4 sliders, LEDs RGB (potards, sliders, étiquettes de sliders, logo).
 - Windows 11 ; WebView2 présent (utilisé par Tauri).
 - L'officiel et Potard ne doivent pas tourner en même temps (les deux réagiraient aux commandes). Au premier lancement, Potard détecte l'officiel (processus `PCPanel.exe`, démarrage automatique) et propose de le désactiver — sans le désinstaller.
 - Firefox release n'installe durablement que des extensions signées : l'extension est signée par Mozilla en mode **non listé** (AMO « self-distribution », gratuit).
