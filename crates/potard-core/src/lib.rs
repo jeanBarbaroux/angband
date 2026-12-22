@@ -1,7 +1,9 @@
 //! Cœur de Potard : configuration, import, calculs et moteur d'actions.
 
+pub mod backend;
 pub mod config;
 pub mod control;
+pub mod engine;
 pub mod legacy;
 pub mod lighting_pro;
 

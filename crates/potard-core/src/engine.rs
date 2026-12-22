@@ -1,0 +1,518 @@
+//! Moteur : transforme les événements de la PCPanel en actions, gère les profils.
+
+use std::collections::{HashMap, HashSet};
+use std::time::Instant;
+
+use crossbeam_channel::{Receiver, Sender};
+use potard_hid::{DeviceEvent, InputEvent};
+
+use crate::backend::{Backend, BackendError, BackendResult};
+use crate::config::*;
+use crate::control::{analog_level, Debouncer};
+use crate::lighting_pro::encode_pro;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum EngineInput {
+    Device(DeviceEvent),
+    SwitchProfile(String),
+    ConfigReplaced(Config),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum EngineOutput {
+    ProfileChanged { serial: String, name: String },
+    ConfigChanged(Config),
+    Connection { serial: Option<String> },
+}
+
+pub struct Engine<B: Backend> {
+    config: Config,
+    backend: B,
+    debouncer: Debouncer,
+    active: Option<String>,
+    positions: [Option<u8>; ANALOG_COUNT],
+    failing: HashSet<String>,
+}
+
+impl<B: Backend> Engine<B> {
+    pub fn new(config: Config, backend: B) -> Self {
+        Self {
+            config,
+            backend,
+            debouncer: Debouncer::new(),
+            active: None,
+            positions: [None; ANALOG_COUNT],
+            failing: HashSet::new(),
+        }
+    }
+
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    pub fn handle(&mut self, input: EngineInput, now: Instant) -> Vec<EngineOutput> {
+        let mut out = Vec::new();
+        match input {
+            EngineInput::Device(DeviceEvent::Connected { serial }) => {
+                if !self.config.devices.contains_key(&serial) {
+                    self.config.devices.insert(
+                        serial.clone(),
+                        DeviceConfig {
+                            display_name: "PCPanel Pro".into(),
+                            profiles: vec![Profile::empty("profile1")],
+                            current_profile: "profile1".into(),
+                        },
+                    );
+                    out.push(EngineOutput::ConfigChanged(self.config.clone()));
+                }
+                self.active = Some(serial.clone());
+                self.positions = [None; ANALOG_COUNT];
+                self.relight();
+                out.push(EngineOutput::Connection { serial: Some(serial) });
+            }
+            EngineInput::Device(DeviceEvent::Disconnected) => {
+                self.active = None;
+                out.push(EngineOutput::Connection { serial: None });
+            }
+            EngineInput::Device(DeviceEvent::Input { input, .. }) => {
+                if self.active.is_none() {
+                    return out;
+                }
+                match input {
+                    InputEvent::Analog { index, value } => {
+                        let i = usize::from(index);
+                        if i < ANALOG_COUNT {
+                            self.positions[i] = Some(value);
+                            self.apply_analog(i);
+                        }
+                    }
+                    InputEvent::Button { index, pressed } => self.on_button(usize::from(index), pressed, now, &mut out),
+                }
+            }
+            EngineInput::SwitchProfile(name) => self.switch_profile(&name, &mut out),
+            EngineInput::ConfigReplaced(cfg) => {
+                self.config = cfg;
+                self.relight();
+                self.reapply_positions();
+            }
+        }
+        out
+    }
+
+    /// Comme `handle` pour chaque entrée, mais seule la dernière valeur de chaque commande
+    /// analogique est appliquée.
+    pub fn handle_batch(&mut self, inputs: Vec<EngineInput>, now: Instant) -> Vec<EngineOutput> {
+        let mut last: HashMap<u8, usize> = HashMap::new();
+        for (pos, input) in inputs.iter().enumerate() {
+            if let Some(index) = analog_index(input) {
+                last.insert(index, pos);
+            }
+        }
+        let mut out = Vec::new();
+        for (pos, input) in inputs.into_iter().enumerate() {
+            if analog_index(&input).is_some_and(|i| last.get(&i) != Some(&pos)) {
+                continue;
+            }
+            out.extend(self.handle(input, now));
+        }
+        out
+    }
+
+    fn device(&self) -> Option<&DeviceConfig> {
+        self.config.devices.get(self.active.as_ref()?)
+    }
+
+    fn profile(&self) -> Option<&Profile> {
+        self.device()?.current()
+    }
+
+    fn relight(&mut self) {
+        if let Some(p) = self.profile() {
+            let packets = encode_pro(&p.lighting);
+            self.backend.send_lighting(packets);
+        }
+    }
+
+    fn reapply_positions(&mut self) {
+        for i in 0..ANALOG_COUNT {
+            if self.positions[i].is_some() {
+                self.apply_analog(i);
+            }
+        }
+    }
+
+    fn apply_analog(&mut self, i: usize) {
+        let Some(raw) = self.positions[i] else { return };
+        let Some(p) = self.profile() else { return };
+        let Some(action) = p.analog[i].clone() else { return };
+        let level = analog_level(raw, &p.controls[i]);
+        let result = match &action {
+            AnalogAction::AppVolume { apps, device } => self.backend.set_app_volume(apps, device.as_deref(), level),
+            AnalogAction::FocusVolume => self.backend.set_focus_volume(level),
+            AnalogAction::DeviceVolume { device } => self.backend.set_device_volume(device.as_deref(), level),
+            AnalogAction::ObsSourceVolume { .. } => Err(BackendError::NotSupportedYet("OBS")),
+            AnalogAction::Voicemeeter(_) => Err(BackendError::NotSupportedYet("Voicemeeter")),
+        };
+        self.report(format!("analog{i}"), result);
+    }
+
+    fn on_button(&mut self, i: usize, pressed: bool, now: Instant, out: &mut Vec<EngineOutput>) {
+        let Some(p) = self.profile() else { return };
+        if i >= BUTTON_COUNT {
+            return;
+        }
+        let window = p.controls[i].button_debounce_ms;
+        let action = p.buttons[i].clone();
+        if !self.debouncer.accept(i, pressed, now, window) {
+            return;
+        }
+        let Some(action) = action else { return };
+        let b = &mut self.backend;
+        let result = match &action {
+            ButtonAction::Keystroke { keys } => b.keystroke(keys),
+            ButtonAction::Run { command } => b.run(command),
+            ButtonAction::Media { key } => b.media(*key),
+            ButtonAction::EndProgram { target } => b.end_program(target),
+            ButtonAction::SetDefaultDevice { device } => b.set_default_device(device),
+            ButtonAction::ToggleDefaultDevice { devices } => b.toggle_default_device(devices),
+            ButtonAction::MuteApp { app, mode } => b.mute_app(app, *mode),
+            ButtonAction::MuteDevice { device, mode } => b.mute_device(device.as_deref(), *mode),
+            ButtonAction::ObsSetScene { .. } | ButtonAction::ObsMuteSource { .. } => {
+                Err(BackendError::NotSupportedYet("OBS"))
+            }
+            ButtonAction::Voicemeeter(_) => Err(BackendError::NotSupportedYet("Voicemeeter")),
+            ButtonAction::Profile { name } => {
+                self.switch_profile(name, out);
+                Ok(())
+            }
+        };
+        self.report(format!("button{i}"), result);
+    }
+
+    fn switch_profile(&mut self, name: &str, out: &mut Vec<EngineOutput>) {
+        let Some(serial) = self.active.clone() else { return };
+        let Some(dev) = self.config.devices.get_mut(&serial) else {
+            return;
+        };
+        if dev.profile(name).is_none() {
+            tracing::warn!("profil inconnu : {name}");
+            return;
+        }
+        dev.current_profile = name.to_owned();
+        self.relight();
+        self.reapply_positions();
+        out.push(EngineOutput::ProfileChanged {
+            serial,
+            name: name.to_owned(),
+        });
+        out.push(EngineOutput::ConfigChanged(self.config.clone()));
+    }
+
+    /// Journalise une erreur une seule fois tant que la même commande échoue.
+    fn report(&mut self, key: String, result: BackendResult) {
+        match result {
+            Ok(()) => {
+                self.failing.remove(&key);
+            }
+            Err(e) => {
+                if self.failing.insert(key.clone()) {
+                    match e {
+                        BackendError::TargetNotFound(_) => tracing::debug!("{key} : {e}"),
+                        _ => tracing::warn!("{key} : {e}"),
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn analog_index(input: &EngineInput) -> Option<u8> {
+    match input {
+        EngineInput::Device(DeviceEvent::Input {
+            input: InputEvent::Analog { index, .. },
+            ..
+        }) => Some(*index),
+        _ => None,
+    }
+}
+
+/// Boucle du moteur : attend une entrée, vide la file, traite le lot.
+pub fn run_engine<B: Backend>(mut engine: Engine<B>, rx: Receiver<EngineInput>, out: Sender<EngineOutput>) {
+    while let Ok(first) = rx.recv() {
+        let mut batch = vec![first];
+        batch.extend(rx.try_iter());
+        for o in engine.handle_batch(batch, Instant::now()) {
+            let _ = out.send(o);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::legacy::import_legacy;
+    use potard_hid::Packet;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    #[derive(Debug, Clone, PartialEq)]
+    enum Call {
+        App(Vec<String>, f32),
+        Focus(f32),
+        Device(Option<String>, f32),
+        Media(MediaKey),
+        Run(String),
+        Lighting(Vec<Packet>),
+    }
+
+    #[derive(Clone, Default)]
+    struct Fake {
+        calls: Arc<Mutex<Vec<Call>>>,
+        fail_app: Arc<Mutex<u32>>,
+    }
+
+    impl Fake {
+        fn calls(&self) -> Vec<Call> {
+            self.calls.lock().unwrap().clone()
+        }
+        fn clear(&self) {
+            self.calls.lock().unwrap().clear();
+        }
+        fn push(&self, c: Call) -> BackendResult {
+            self.calls.lock().unwrap().push(c);
+            Ok(())
+        }
+    }
+
+    impl Backend for Fake {
+        fn set_app_volume(&mut self, apps: &[String], _: Option<&str>, level: f32) -> BackendResult {
+            self.push(Call::App(apps.to_vec(), level))?;
+            let mut f = self.fail_app.lock().unwrap();
+            if *f > 0 {
+                *f -= 1;
+                return Err(BackendError::TargetNotFound(apps.join(",")));
+            }
+            Ok(())
+        }
+        fn set_focus_volume(&mut self, level: f32) -> BackendResult {
+            self.push(Call::Focus(level))
+        }
+        fn set_device_volume(&mut self, device: Option<&str>, level: f32) -> BackendResult {
+            self.push(Call::Device(device.map(str::to_owned), level))
+        }
+        fn mute_app(&mut self, _: &str, _: MuteMode) -> BackendResult {
+            Ok(())
+        }
+        fn mute_device(&mut self, _: Option<&str>, _: MuteMode) -> BackendResult {
+            Ok(())
+        }
+        fn set_default_device(&mut self, _: &str) -> BackendResult {
+            Ok(())
+        }
+        fn toggle_default_device(&mut self, _: &[String]) -> BackendResult {
+            Ok(())
+        }
+        fn media(&mut self, key: MediaKey) -> BackendResult {
+            self.push(Call::Media(key))
+        }
+        fn keystroke(&mut self, _: &str) -> BackendResult {
+            Ok(())
+        }
+        fn run(&mut self, command: &str) -> BackendResult {
+            self.push(Call::Run(command.into()))
+        }
+        fn end_program(&mut self, _: &EndTarget) -> BackendResult {
+            Ok(())
+        }
+        fn send_lighting(&mut self, packets: Vec<Packet>) {
+            let _ = self.push(Call::Lighting(packets));
+        }
+    }
+
+    const SERIAL: &str = "TESTSERIAL01";
+
+    fn engine() -> (Engine<Fake>, Fake) {
+        let (cfg, _) = import_legacy(include_str!("../tests/fixtures/save-jean.json")).unwrap();
+        let fake = Fake::default();
+        let mut e = Engine::new(cfg, fake.clone());
+        e.handle(dev(DeviceEvent::Connected { serial: SERIAL.into() }), Instant::now());
+        fake.clear();
+        (e, fake)
+    }
+
+    fn dev(e: DeviceEvent) -> EngineInput {
+        EngineInput::Device(e)
+    }
+
+    fn analog(index: u8, value: u8) -> EngineInput {
+        dev(DeviceEvent::Input {
+            input: InputEvent::Analog { index, value },
+            initial: false,
+        })
+    }
+
+    fn press(index: u8) -> EngineInput {
+        dev(DeviceEvent::Input {
+            input: InputEvent::Button { index, pressed: true },
+            initial: false,
+        })
+    }
+
+    fn lighting_of(e: &Engine<Fake>, profile: &str) -> Vec<Packet> {
+        encode_pro(&e.config().devices[SERIAL].profile(profile).unwrap().lighting)
+    }
+
+    #[test]
+    fn connected_sends_lighting() {
+        let (cfg, _) = import_legacy(include_str!("../tests/fixtures/save-jean.json")).unwrap();
+        let fake = Fake::default();
+        let mut e = Engine::new(cfg, fake.clone());
+        let out = e.handle(dev(DeviceEvent::Connected { serial: SERIAL.into() }), Instant::now());
+        assert_eq!(fake.calls(), vec![Call::Lighting(lighting_of(&e, "profile1"))]);
+        assert!(out.contains(&EngineOutput::Connection {
+            serial: Some(SERIAL.into())
+        }));
+    }
+
+    #[test]
+    fn slider_sets_app_volume() {
+        let (mut e, fake) = engine();
+        e.handle(analog(6, 255), Instant::now());
+        assert_eq!(fake.calls(), vec![Call::App(vec!["firefox.exe".into()], 1.0)]);
+    }
+
+    #[test]
+    fn log_setting_applies() {
+        let (mut e, fake) = engine();
+        e.handle(analog(6, 128), Instant::now());
+        let Call::App(_, level) = fake.calls()[0].clone() else {
+            panic!()
+        };
+        assert!((level - 0.0914).abs() < 0.002, "{level}");
+    }
+
+    #[test]
+    fn knob_sets_device_and_focus_volume() {
+        let (mut e, fake) = engine();
+        e.handle(analog(3, 255), Instant::now());
+        e.handle(analog(5, 0), Instant::now());
+        assert_eq!(fake.calls(), vec![Call::Device(None, 1.0), Call::Focus(0.0)]);
+    }
+
+    #[test]
+    fn media_button() {
+        let (mut e, fake) = engine();
+        e.handle(press(4), Instant::now());
+        assert_eq!(fake.calls(), vec![Call::Media(MediaKey::Next)]);
+    }
+
+    #[test]
+    fn button_switches_profile_and_relights() {
+        let (mut e, fake) = engine();
+        let out = e.handle(press(0), Instant::now());
+        assert_eq!(e.config().devices[SERIAL].current_profile, "Salon");
+        assert_eq!(fake.calls(), vec![Call::Lighting(lighting_of(&e, "Salon"))]);
+        assert!(out.contains(&EngineOutput::ProfileChanged {
+            serial: SERIAL.into(),
+            name: "Salon".into()
+        }));
+        assert!(out.iter().any(|o| matches!(o, EngineOutput::ConfigChanged(_))));
+        fake.clear();
+        e.handle(press(2), Instant::now() + Duration::from_secs(1));
+        assert_eq!(
+            fake.calls(),
+            vec![Call::Run(
+                r"wscript.exe C:\Users\user\GoveeControl\govee.vbs scene-".into()
+            )]
+        );
+    }
+
+    #[test]
+    fn profile_switch_reapplies_positions() {
+        let (mut e, fake) = engine();
+        e.handle(analog(5, 100), Instant::now());
+        fake.clear();
+        e.handle(EngineInput::SwitchProfile("Salon".into()), Instant::now());
+        let level = analog_level(100, &ControlSettings::default());
+        assert_eq!(
+            fake.calls(),
+            vec![
+                Call::Lighting(lighting_of(&e, "Salon")),
+                Call::App(vec!["Govee-ordinateur.exe".into()], level)
+            ]
+        );
+    }
+
+    #[test]
+    fn debounced_button() {
+        let (mut e, fake) = engine();
+        let t0 = Instant::now();
+        e.handle(press(4), t0);
+        e.handle(press(4), t0 + Duration::from_millis(10));
+        assert_eq!(fake.calls(), vec![Call::Media(MediaKey::Next)]);
+    }
+
+    #[test]
+    fn release_does_nothing() {
+        let (mut e, fake) = engine();
+        let release = dev(DeviceEvent::Input {
+            input: InputEvent::Button {
+                index: 4,
+                pressed: false,
+            },
+            initial: false,
+        });
+        e.handle(release, Instant::now());
+        assert_eq!(fake.calls(), vec![]);
+    }
+
+    #[test]
+    fn coalesces_analog_bursts() {
+        let (mut e, fake) = engine();
+        let batch: Vec<_> = (0..50).map(|v| analog(6, v * 5)).chain([analog(7, 255)]).collect();
+        e.handle_batch(batch, Instant::now());
+        let level = analog_level(245, &e.config().devices[SERIAL].current().unwrap().controls[6]);
+        assert_eq!(
+            fake.calls(),
+            vec![
+                Call::App(vec!["firefox.exe".into()], level),
+                Call::App(vec!["Spotify.exe".into()], 1.0)
+            ]
+        );
+    }
+
+    #[test]
+    fn missing_target_is_silent_and_retried() {
+        let (mut e, fake) = engine();
+        *fake.fail_app.lock().unwrap() = 3;
+        for v in [10, 20, 30, 40] {
+            e.handle(analog(6, v), Instant::now());
+        }
+        assert_eq!(fake.calls().len(), 4);
+    }
+
+    #[test]
+    fn unknown_profile_is_ignored() {
+        let (mut e, fake) = engine();
+        let out = e.handle(EngineInput::SwitchProfile("Inexistant".into()), Instant::now());
+        assert!(out.is_empty());
+        assert_eq!(e.config().devices[SERIAL].current_profile, "profile1");
+        assert_eq!(fake.calls(), vec![]);
+    }
+
+    #[test]
+    fn unknown_device_gets_empty_profile() {
+        let mut e = Engine::new(Config::default(), Fake::default());
+        let out = e.handle(dev(DeviceEvent::Connected { serial: "NEW".into() }), Instant::now());
+        assert_eq!(e.config().devices["NEW"].current_profile, "profile1");
+        assert!(out.iter().any(|o| matches!(o, EngineOutput::ConfigChanged(_))));
+    }
+
+    #[test]
+    fn input_while_disconnected_is_ignored() {
+        let (mut e, fake) = engine();
+        e.handle(dev(DeviceEvent::Disconnected), Instant::now());
+        e.handle(analog(6, 255), Instant::now());
+        assert_eq!(fake.calls(), vec![]);
+    }
+}

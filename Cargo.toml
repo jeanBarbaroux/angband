@@ -6,7 +6,6 @@ members = ["crates/potard-core", "crates/potard-hid", "crates/potard-win", "app"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-only"
-repository = "https://github.com/jeanBarbaroux/potard"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }

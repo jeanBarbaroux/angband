@@ -1,0 +1,33 @@
+//! Ce que le moteur demande au système (implémenté par `potard-win`).
+
+use potard_hid::Packet;
+
+use crate::config::{EndTarget, MediaKey, MuteMode};
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum BackendError {
+    /// Cible absente (appli fermée, périphérique débranché) : normal, pas d'alerte répétée.
+    #[error("cible introuvable : {0}")]
+    TargetNotFound(String),
+    #[error("pas encore pris en charge : {0}")]
+    NotSupportedYet(&'static str),
+    #[error("erreur système : {0}")]
+    Os(String),
+}
+
+pub type BackendResult = Result<(), BackendError>;
+
+pub trait Backend: Send {
+    fn set_app_volume(&mut self, apps: &[String], device: Option<&str>, level: f32) -> BackendResult;
+    fn set_focus_volume(&mut self, level: f32) -> BackendResult;
+    fn set_device_volume(&mut self, device: Option<&str>, level: f32) -> BackendResult;
+    fn mute_app(&mut self, app: &str, mode: MuteMode) -> BackendResult;
+    fn mute_device(&mut self, device: Option<&str>, mode: MuteMode) -> BackendResult;
+    fn set_default_device(&mut self, id: &str) -> BackendResult;
+    fn toggle_default_device(&mut self, ids: &[String]) -> BackendResult;
+    fn media(&mut self, key: MediaKey) -> BackendResult;
+    fn keystroke(&mut self, keys: &str) -> BackendResult;
+    fn run(&mut self, command: &str) -> BackendResult;
+    fn end_program(&mut self, target: &EndTarget) -> BackendResult;
+    fn send_lighting(&mut self, packets: Vec<Packet>);
+}
