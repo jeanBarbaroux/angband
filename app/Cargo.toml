@@ -8,5 +8,19 @@ license.workspace = true
 name = "potard"
 path = "src/main.rs"
 
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
 [dependencies]
 potard-core.workspace = true
+potard-hid.workspace = true
+potard-win.workspace = true
+tracing.workspace = true
+crossbeam-channel.workspace = true
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-appender = "0.2"
+winreg = "0.55"

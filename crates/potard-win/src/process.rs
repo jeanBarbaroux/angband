@@ -85,7 +85,7 @@ pub fn run(command: &str) -> BackendResult {
 }
 
 /// Pids des processus dont l'exécutable s'appelle `name` (sans casse).
-fn pids_named(name: &str) -> Vec<u32> {
+pub fn pids_named(name: &str) -> Vec<u32> {
     let mut out = Vec::new();
     unsafe {
         let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
