@@ -1,6 +1,7 @@
 //! Cœur de Potard : configuration, import, calculs et moteur d'actions.
 
 pub mod config;
+pub mod legacy;
 
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
