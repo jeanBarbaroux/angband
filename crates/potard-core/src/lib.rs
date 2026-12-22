@@ -3,6 +3,7 @@
 pub mod config;
 pub mod control;
 pub mod legacy;
+pub mod lighting_pro;
 
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
