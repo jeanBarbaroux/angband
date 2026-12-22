@@ -109,7 +109,30 @@ pub fn pids_named(name: &str) -> Vec<u32> {
     out
 }
 
-fn terminate(pid: u32) -> BackendResult {
+/// Tous les processus visibles, avec le chemin complet de leur exécutable quand il est lisible.
+pub fn processes() -> Vec<(u32, String)> {
+    let mut out = Vec::new();
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return out;
+        };
+        let mut e = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut ok = Process32FirstW(snap, &mut e).is_ok();
+        while ok {
+            if let Some(path) = crate::focus::exe_of_pid(e.th32ProcessID) {
+                out.push((e.th32ProcessID, path));
+            }
+            ok = Process32NextW(snap, &mut e).is_ok();
+        }
+        let _ = CloseHandle(snap);
+    }
+    out
+}
+
+pub fn terminate(pid: u32) -> BackendResult {
     unsafe {
         let h = OpenProcess(PROCESS_TERMINATE, false, pid).map_err(|e| BackendError::Os(e.message()))?;
         let r = TerminateProcess(h, 1);
