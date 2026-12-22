@@ -83,8 +83,15 @@ fn run(events: Sender<DeviceEvent>, writes: Receiver<Vec<Packet>>) {
         if obs == Observation::IoError {
             dev = None;
         }
-        let (next, actions) = step(state, obs, Instant::now());
+        let (next, mut actions) = step(state, obs, Instant::now());
         state = next;
+        // Échec de l'init : traité comme une erreur d'E/S (déconnexion puis nouveau scan).
+        if actions.contains(&LinkAction::WriteInit) && dev.as_ref().is_some_and(|d| write(d, &init_packet()).is_err()) {
+            dev = None;
+            let (next, retry) = step(state, Observation::IoError, Instant::now());
+            state = next;
+            actions = retry;
+        }
         for a in actions {
             match a {
                 LinkAction::Emit(e) => {
@@ -92,13 +99,7 @@ fn run(events: Sender<DeviceEvent>, writes: Receiver<Vec<Packet>>) {
                         return;
                     }
                 }
-                LinkAction::WriteInit => {
-                    if let Some(d) = &dev {
-                        if write(d, &init_packet()).is_err() {
-                            dev = None;
-                        }
-                    }
-                }
+                LinkAction::WriteInit => {} // déjà écrit ci-dessus
                 LinkAction::WaitThenScan => {
                     // Les écritures demandées pendant la déconnexion sont obsolètes.
                     while writes.try_recv().is_ok() {}

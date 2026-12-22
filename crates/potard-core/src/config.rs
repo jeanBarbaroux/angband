@@ -93,6 +93,26 @@ impl DeviceConfig {
     pub fn current(&self) -> Option<&Profile> {
         self.profile(&self.current_profile)
     }
+
+    /// Garantit un profil courant valide : au moins un profil, et le courant existe.
+    /// Renvoie `true` si quelque chose a changé.
+    pub fn repair_current(&mut self) -> bool {
+        let mut changed = false;
+        if self.profiles.is_empty() {
+            self.profiles.push(Profile::empty("profile1"));
+            changed = true;
+        }
+        if self.current().is_none() {
+            tracing::warn!(
+                "profil courant « {} » introuvable, retour à « {} »",
+                self.current_profile,
+                self.profiles[0].name
+            );
+            self.current_profile = self.profiles[0].name.clone();
+            changed = true;
+        }
+        changed
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

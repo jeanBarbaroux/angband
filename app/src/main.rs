@@ -278,18 +278,13 @@ fn on_menu(app: &AppHandle, event: tauri::menu::MenuEvent) {
     }
 }
 
-/// Modifie les réglages, sauvegarde et transmet la config au moteur.
+/// Modifie les réglages via le moteur, seul propriétaire de la config : il renvoie
+/// `ConfigChanged`, qui met à jour l'état partagé et passe par l'unique thread de sauvegarde.
 fn update_settings(app: &AppHandle, f: impl FnOnce(&mut potard_core::config::Settings)) {
     let state = app.state::<AppState>();
-    let cfg = {
-        let mut s = state.shared.lock().unwrap();
-        f(&mut s.config.settings);
-        s.config.clone()
-    };
-    if let Err(e) = save(&config_path(), &cfg) {
-        tracing::error!("{e}");
-    }
-    let _ = state.engine.send(EngineInput::ConfigReplaced(cfg));
+    let mut settings = state.shared.lock().unwrap().config.settings.clone();
+    f(&mut settings);
+    let _ = state.engine.send(EngineInput::UpdateSettings(settings));
 }
 
 fn offer_disable_official(app: &AppHandle) {

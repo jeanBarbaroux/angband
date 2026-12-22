@@ -253,3 +253,30 @@ fn lighting_global_modes() {
         }
     );
 }
+
+#[test]
+fn incomplete_end_program_is_no_action() {
+    assert_eq!(one(r#"["end_program","specific",""]"#, false).1, None);
+    assert_eq!(one(r#"["end_program","specific",null]"#, false).1, None);
+    assert_eq!(one(r#"["end_program"]"#, false).1, None);
+    let json = r#"{"devices":{"S":{"displayName":"x","currentProfile":"p","profiles":[{"name":"p",
+        "buttonData":[["end_program","specific",""]]}]}}}"#;
+    let (_, warnings) = import_legacy(json).unwrap();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+}
+
+#[test]
+fn dangling_current_profile_falls_back_to_first() {
+    let json =
+        r#"{"devices":{"S":{"displayName":"x","currentProfile":"disparu","profiles":[{"name":"a"},{"name":"b"}]}}}"#;
+    let (cfg, _) = import_legacy(json).unwrap();
+    assert_eq!(cfg.devices["S"].current_profile, "a");
+}
+
+#[test]
+fn device_without_profiles_gets_one() {
+    let json = r#"{"devices":{"S":{"displayName":"x","currentProfile":"p","profiles":[]}}}"#;
+    let (cfg, _) = import_legacy(json).unwrap();
+    assert_eq!(cfg.devices["S"].profiles.len(), 1);
+    assert!(cfg.devices["S"].current().is_some());
+}

@@ -42,22 +42,21 @@ pub fn import_legacy(json: &str) -> Result<(Config, Vec<ImportWarning>), LegacyE
     let mut warnings = Vec::new();
     let mut cfg = Config::default();
     for (serial, dev) in devices {
-        let profiles: Vec<Profile> = dev
+        let mut profiles: Vec<Profile> = dev
             .get("profiles")
             .and_then(Value::as_array)
             .map(|ps| ps.iter().map(|p| import_profile(p, &mut warnings)).collect())
             .unwrap_or_default();
-        let current = str_of(dev.get("currentProfile"))
-            .or_else(|| profiles.first().map(|p| p.name.clone()))
-            .unwrap_or_default();
-        cfg.devices.insert(
-            serial.clone(),
-            DeviceConfig {
-                display_name: str_of(dev.get("displayName")).unwrap_or_else(|| serial.clone()),
-                profiles,
-                current_profile: current,
-            },
-        );
+        if profiles.is_empty() {
+            profiles.push(Profile::empty("profile1"));
+        }
+        let mut device = DeviceConfig {
+            display_name: str_of(dev.get("displayName")).unwrap_or_else(|| serial.clone()),
+            profiles,
+            current_profile: str_of(dev.get("currentProfile")).unwrap_or_default(),
+        };
+        device.repair_current();
+        cfg.devices.insert(serial.clone(), device);
     }
 
     let obs = &mut cfg.settings.obs;
@@ -111,7 +110,7 @@ fn import_profile(p: &Value, warnings: &mut Vec<ImportWarning>) -> Profile {
         if let Some(d) = entry {
             match dial(d) {
                 Ok(a) => profile.analog[i] = a,
-                Err(t) => warn(format!("commande analogique {}", i + 1), format!("type inconnu : {t}")),
+                Err(m) => warn(format!("commande analogique {}", i + 1), m),
             }
         }
     }
@@ -119,7 +118,7 @@ fn import_profile(p: &Value, warnings: &mut Vec<ImportWarning>) -> Profile {
         if let Some(d) = entry {
             match button(d) {
                 Ok(b) => profile.buttons[i] = b,
-                Err(t) => warn(format!("bouton {}", i + 1), format!("type inconnu : {t}")),
+                Err(m) => warn(format!("bouton {}", i + 1), m),
             }
         }
     }
@@ -143,7 +142,7 @@ fn entries(v: Option<&Value>) -> impl Iterator<Item = Option<&[Value]>> {
     })
 }
 
-/// `Err(type)` si le type est inconnu ; `Ok(None)` si l'entrée est connue mais vide.
+/// `Err(message)` si le type est inconnu ou l'entrée dangereusement incomplète ; `Ok(None)` si l'entrée est connue mais vide.
 fn dial(d: &[Value]) -> Result<Option<AnalogAction>, String> {
     let kind = field(d, 0).unwrap_or_default();
     Ok(match kind.as_str() {
@@ -159,7 +158,7 @@ fn dial(d: &[Value]) -> Result<Option<AnalogAction>, String> {
         "obs_dial" => field(d, 2).map(|source| AnalogAction::ObsSourceVolume { source }),
         "voicemeeter_dial" => vm_mode(d).map(|mode| AnalogAction::Voicemeeter(VoicemeeterDial { mode, raw: raw(d) })),
         "" => None,
-        _ => return Err(kind),
+        _ => return Err(format!("type inconnu : {kind}")),
     })
 }
 
@@ -170,12 +169,16 @@ fn button(d: &[Value]) -> Result<Option<ButtonAction>, String> {
         "keystroke" => field(d, 1).map(|keys| B::Keystroke { keys }),
         "shortcut" => field(d, 1).map(|command| B::Run { command }),
         "media" => media(field(d, 1).as_deref()).map(|key| B::Media { key }),
-        "end_program" => Some(B::EndProgram {
-            target: match (field(d, 1).as_deref(), field(d, 2)) {
-                (Some("specific"), Some(name)) => EndTarget::Named(name),
-                _ => EndTarget::Focused,
-            },
-        }),
+        // Une entrée incomplète ne doit jamais devenir « fermer l'appli au premier plan ».
+        "end_program" => match (field(d, 1).as_deref(), field(d, 2)) {
+            (Some("specific"), Some(name)) => Some(B::EndProgram {
+                target: EndTarget::Named(name),
+            }),
+            (Some("specific"), None) | (None, _) => return Err("entrée end_program incomplète".into()),
+            (Some(_), _) => Some(B::EndProgram {
+                target: EndTarget::Focused,
+            }),
+        },
         "sound_device" => field(d, 1).map(|device| B::SetDefaultDevice { device }),
         "toggle_device" => field(d, 1).map(|ids| B::ToggleDefaultDevice {
             devices: ids
@@ -204,7 +207,7 @@ fn button(d: &[Value]) -> Result<Option<ButtonAction>, String> {
         "voicemeeter_button" => vm_mode(d).map(|mode| B::Voicemeeter(VoicemeeterButton { mode, raw: raw(d) })),
         "profile" => field(d, 1).map(|name| B::Profile { name }),
         "" => None,
-        _ => return Err(kind),
+        _ => return Err(format!("type inconnu : {kind}")),
     })
 }
 

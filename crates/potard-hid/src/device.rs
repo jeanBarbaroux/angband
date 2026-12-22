@@ -45,7 +45,7 @@ pub fn step(state: LinkState, obs: Observation, now: Instant) -> (LinkState, Vec
             LinkState::Connected { init_at: now },
             vec![WriteInit, Emit(DeviceEvent::Connected { serial })],
         ),
-        (LinkState::Connected { .. }, Observation::IoError) => (
+        (LinkState::Connected { .. }, Observation::IoError | Observation::NotFound) => (
             LinkState::Disconnected,
             vec![Emit(DeviceEvent::Disconnected), WaitThenScan],
         ),
@@ -62,7 +62,7 @@ pub fn step(state: LinkState, obs: Observation, now: Instant) -> (LinkState, Vec
                 .collect();
             (state, actions)
         }
-        (s, Observation::NotFound | Observation::Report(_)) => (s, vec![]),
+        (s, Observation::Report(_)) => (s, vec![]),
     }
 }
 
@@ -94,6 +94,20 @@ mod tests {
         let (s, a) = step(s, Observation::Opened { serial: "S1".into() }, t1);
         assert_eq!(s, LinkState::Connected { init_at: t1 });
         assert_eq!(a, vec![WriteInit, Emit(DeviceEvent::Connected { serial: "S1".into() })]);
+    }
+
+    #[test]
+    fn connected_but_not_found_reports_disconnect() {
+        let t0 = Instant::now();
+        let s = LinkState::Connected { init_at: t0 };
+        let (s, a) = step(s, Observation::NotFound, t0);
+        assert_eq!(
+            (s, a),
+            (
+                LinkState::Disconnected,
+                vec![Emit(DeviceEvent::Disconnected), WaitThenScan]
+            )
+        );
     }
 
     #[test]

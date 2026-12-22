@@ -16,6 +16,7 @@ pub enum EngineInput {
     Device(DeviceEvent),
     SwitchProfile(String),
     ConfigReplaced(Config),
+    UpdateSettings(Settings),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -65,6 +66,14 @@ impl<B: Backend> Engine<B> {
                     );
                     out.push(EngineOutput::ConfigChanged(self.config.clone()));
                 }
+                let repaired = self
+                    .config
+                    .devices
+                    .get_mut(&serial)
+                    .is_some_and(DeviceConfig::repair_current);
+                if repaired && !out.iter().any(|o| matches!(o, EngineOutput::ConfigChanged(_))) {
+                    out.push(EngineOutput::ConfigChanged(self.config.clone()));
+                }
                 self.active = Some(serial.clone());
                 self.positions = [None; ANALOG_COUNT];
                 self.relight();
@@ -90,6 +99,10 @@ impl<B: Backend> Engine<B> {
                 }
             }
             EngineInput::SwitchProfile(name) => self.switch_profile(&name, &mut out),
+            EngineInput::UpdateSettings(settings) => {
+                self.config.settings = settings;
+                out.push(EngineOutput::ConfigChanged(self.config.clone()));
+            }
             EngineInput::ConfigReplaced(cfg) => {
                 self.config = cfg;
                 self.relight();
@@ -506,6 +519,35 @@ mod tests {
         let out = e.handle(dev(DeviceEvent::Connected { serial: "NEW".into() }), Instant::now());
         assert_eq!(e.config().devices["NEW"].current_profile, "profile1");
         assert!(out.iter().any(|o| matches!(o, EngineOutput::ConfigChanged(_))));
+    }
+
+    #[test]
+    fn dangling_current_profile_is_repaired_on_connect() {
+        let (mut cfg, _) = import_legacy(include_str!("../tests/fixtures/save-jean.json")).unwrap();
+        cfg.devices.get_mut(SERIAL).unwrap().current_profile = "disparu".into();
+        let fake = Fake::default();
+        let mut e = Engine::new(cfg, fake.clone());
+        let out = e.handle(dev(DeviceEvent::Connected { serial: SERIAL.into() }), Instant::now());
+        assert_eq!(e.config().devices[SERIAL].current_profile, "profile1");
+        assert_eq!(fake.calls(), vec![Call::Lighting(lighting_of(&e, "profile1"))]);
+        assert!(out.iter().any(|o| matches!(o, EngineOutput::ConfigChanged(_))));
+    }
+
+    #[test]
+    fn settings_update_is_kept_after_later_changes() {
+        let (mut e, _) = engine();
+        let mut settings = e.config().settings.clone();
+        settings.official_autostart_backup = Some("cmd".into());
+        let out = e.handle(EngineInput::UpdateSettings(settings), Instant::now());
+        let Some(EngineOutput::ConfigChanged(cfg)) = out.last() else {
+            panic!("{out:?}")
+        };
+        assert_eq!(cfg.settings.official_autostart_backup.as_deref(), Some("cmd"));
+        let out = e.handle(press(0), Instant::now());
+        let Some(EngineOutput::ConfigChanged(cfg)) = out.last() else {
+            panic!("{out:?}")
+        };
+        assert_eq!(cfg.settings.official_autostart_backup.as_deref(), Some("cmd"));
     }
 
     #[test]
