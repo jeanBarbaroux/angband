@@ -1,0 +1,350 @@
+//! Modèle de configuration de Potard (format propre, versionné).
+
+pub mod store;
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+pub const CONFIG_VERSION: u32 = 1;
+pub const ANALOG_COUNT: usize = 9;
+pub const BUTTON_COUNT: usize = 5;
+pub const KNOB_COUNT: usize = 5;
+pub const SLIDER_COUNT: usize = 4;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Config {
+    pub version: u32,
+    #[serde(default)]
+    pub devices: BTreeMap<String, DeviceConfig>,
+    #[serde(default)]
+    pub settings: Settings,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            version: CONFIG_VERSION,
+            devices: BTreeMap::new(),
+            settings: Settings::default(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    pub obs: ObsSettings,
+    pub voicemeeter: VoicemeeterSettings,
+    pub official_autostart_backup: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ObsSettings {
+    pub enabled: bool,
+    pub address: String,
+    pub port: u16,
+    pub password: Option<String>,
+}
+
+impl Default for ObsSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            address: "localhost".into(),
+            port: 4455,
+            password: None,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VoicemeeterSettings {
+    pub enabled: bool,
+    pub path: String,
+}
+
+impl Default for VoicemeeterSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            path: r"C:\Program Files (x86)\VB\Voicemeeter".into(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceConfig {
+    pub display_name: String,
+    pub profiles: Vec<Profile>,
+    pub current_profile: String,
+}
+
+impl DeviceConfig {
+    pub fn profile(&self, name: &str) -> Option<&Profile> {
+        self.profiles.iter().find(|p| p.name == name)
+    }
+
+    pub fn current(&self) -> Option<&Profile> {
+        self.profile(&self.current_profile)
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Profile {
+    pub name: String,
+    pub analog: [Option<AnalogAction>; ANALOG_COUNT],
+    pub buttons: [Option<ButtonAction>; BUTTON_COUNT],
+    pub controls: [ControlSettings; ANALOG_COUNT],
+    pub lighting: Lighting,
+}
+
+impl Profile {
+    pub fn empty(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            analog: Default::default(),
+            buttons: Default::default(),
+            controls: Default::default(),
+            lighting: Lighting::default(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ControlSettings {
+    pub min_trim: u8,
+    pub max_trim: u8,
+    pub logarithmic: bool,
+    pub button_debounce_ms: u16,
+}
+
+impl Default for ControlSettings {
+    fn default() -> Self {
+        Self {
+            min_trim: 0,
+            max_trim: 100,
+            logarithmic: false,
+            button_debounce_ms: 50,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum AnalogAction {
+    #[serde(rename_all = "camelCase")]
+    AppVolume {
+        apps: Vec<String>,
+        device: Option<String>,
+    },
+    FocusVolume,
+    #[serde(rename_all = "camelCase")]
+    DeviceVolume {
+        device: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    ObsSourceVolume {
+        source: String,
+    },
+    Voicemeeter(VoicemeeterDial),
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum ButtonAction {
+    Keystroke { keys: String },
+    Run { command: String },
+    Media { key: MediaKey },
+    EndProgram { target: EndTarget },
+    SetDefaultDevice { device: String },
+    ToggleDefaultDevice { devices: Vec<String> },
+    MuteApp { app: String, mode: MuteMode },
+    MuteDevice { device: Option<String>, mode: MuteMode },
+    ObsSetScene { scene: String },
+    ObsMuteSource { source: String, mode: MuteMode },
+    Voicemeeter(VoicemeeterButton),
+    Profile { name: String },
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum MediaKey {
+    PlayPause,
+    Stop,
+    Prev,
+    Next,
+    Mute,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum MuteMode {
+    Toggle,
+    Mute,
+    Unmute,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", content = "name", rename_all = "camelCase")]
+pub enum EndTarget {
+    Focused,
+    Named(String),
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum VmMode {
+    Basic,
+    Advanced,
+}
+
+/// Réglage Voicemeeter stocké tel quel ; exécuté au plan 5.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct VoicemeeterDial {
+    pub mode: VmMode,
+    pub raw: Vec<Option<String>>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct VoicemeeterButton {
+    pub mode: VmMode,
+    pub raw: Vec<Option<String>>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Lighting {
+    pub mode: LightingMode,
+    pub all_color: Rgb,
+    pub rainbow: Rainbow,
+    pub wave: Wave,
+    pub breath: Breath,
+    pub knobs: [KnobLight; KNOB_COUNT],
+    pub slider_labels: [Rgb; SLIDER_COUNT],
+    pub sliders: [SliderLight; SLIDER_COUNT],
+    pub logo: LogoLight,
+}
+
+impl Default for Lighting {
+    fn default() -> Self {
+        Self {
+            mode: LightingMode::Custom,
+            all_color: Rgb::BLACK,
+            rainbow: Rainbow::default(),
+            wave: Wave::default(),
+            breath: Breath::default(),
+            knobs: [KnobLight::Static { color: Rgb::BLACK }; KNOB_COUNT],
+            slider_labels: [Rgb::BLACK; SLIDER_COUNT],
+            sliders: [SliderLight::Static { color: Rgb::BLACK }; SLIDER_COUNT],
+            logo: LogoLight::Static { color: Rgb::BLACK },
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum LightingMode {
+    #[default]
+    Custom,
+    AllColor,
+    AllRainbow,
+    AllWave,
+    AllBreath,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Rainbow {
+    pub phase_shift: u8,
+    pub brightness: u8,
+    pub speed: u8,
+    pub reverse: bool,
+    pub vertical: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Wave {
+    pub hue: u8,
+    pub brightness: u8,
+    pub speed: u8,
+    pub reverse: bool,
+    pub bounce: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Breath {
+    pub hue: u8,
+    pub brightness: u8,
+    pub speed: u8,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(tag = "mode", rename_all = "camelCase")]
+pub enum KnobLight {
+    Static { color: Rgb },
+    VolumeGradient { from: Rgb, to: Rgb },
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(tag = "mode", rename_all = "camelCase")]
+pub enum SliderLight {
+    Static { color: Rgb },
+    VolumeGradient { from: Rgb, to: Rgb },
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(tag = "mode", rename_all = "camelCase")]
+pub enum LogoLight {
+    Static { color: Rgb },
+    Rainbow { brightness: u8, speed: u8 },
+    Breath { hue: u8, brightness: u8, speed: u8 },
+}
+
+/// Couleur RGB, sérialisée en `"#rrggbb"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Rgb(pub u8, pub u8, pub u8);
+
+impl Rgb {
+    pub const BLACK: Rgb = Rgb(0, 0, 0);
+
+    /// Lit `#rrggbb` ou `rrggbb` (casse indifférente).
+    pub fn parse(s: &str) -> Option<Rgb> {
+        let hex = s.trim().strip_prefix('#').unwrap_or(s.trim());
+        if hex.len() != 6 || !hex.is_ascii() {
+            return None;
+        }
+        let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+        Some(Rgb(byte(0)?, byte(2)?, byte(4)?))
+    }
+}
+
+impl fmt::Display for Rgb {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "#{:02x}{:02x}{:02x}", self.0, self.1, self.2)
+    }
+}
+
+impl Serialize for Rgb {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Rgb {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        Rgb::parse(&s).ok_or_else(|| serde::de::Error::custom(format!("couleur invalide : {s}")))
+    }
+}
