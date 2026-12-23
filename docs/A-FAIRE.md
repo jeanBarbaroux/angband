@@ -32,6 +32,7 @@ Les six parties sont écrites. **Seule la partie 1 (le cœur) a été essayée s
 - [ ] Flasher `angband-moonlander.bin` ; la diode Moonlander passe au vert.
 - [ ] Ouvrir le profil (« Profil », « Ouvrir un fichier »), puis vérifier quelques touches, couleurs et couches.
 - [ ] Touches Azerty et Qwerty : un appui y passe, un second revient au bépo. Essayer dans plusieurs applications.
+- [ ] Couche chiffres, rangée du haut à droite : Salon, Chambre, preset précédent et suivant du salon. Il faut des groupes (ou ampoules) nommés « Salon » et « Chambre ».
 - [ ] Macros : « Autoriser », puis tenir les deux touches qui clignotent.
 - [ ] Débrancher et rebrancher : le profil est toujours là, sans réécriture longue.
 

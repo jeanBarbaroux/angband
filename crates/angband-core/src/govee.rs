@@ -121,6 +121,7 @@ pub enum GoveeOp {
     Temperature { kelvin: u16 },
     Preset { name: String },
     PresetCycle,
+    PresetPrev,
     Scene { name: String },
     SceneNext,
     ScenePrev,
@@ -251,9 +252,10 @@ impl GoveeConfig {
                 ..Look::default()
             }),
             GoveeOp::Preset { name } => return self.apply_preset(target, name),
-            GoveeOp::PresetCycle => {
+            GoveeOp::PresetCycle | GoveeOp::PresetPrev => {
+                let step = if *op == GoveeOp::PresetCycle { 1 } else { -1 };
                 let current = self.current_presets.get(target).map(String::as_str);
-                let name = next_name(&self.preset_order(), current, 1).ok_or("aucun preset")?;
+                let name = next_name(&self.preset_order(), current, step).ok_or("aucun preset")?;
                 return self.apply_preset(target, &name);
             }
             GoveeOp::Scene { name } => return self.apply_scene(name),
@@ -428,6 +430,8 @@ mod tests {
         c.plan("chambre", &GoveeOp::PresetCycle).unwrap();
         assert_eq!(c.current_presets["cuisine"], "bleu");
         assert_eq!(c.current_presets["chambre"], "rouge");
+        c.plan("cuisine", &GoveeOp::PresetPrev).unwrap();
+        assert_eq!(c.current_presets["cuisine"], "rouge");
     }
 
     #[test]

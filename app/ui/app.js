@@ -675,7 +675,7 @@ function lookHead(list, item, tryIt) {
       nameField(item.name, (from, to) => m.renameLook(cfg(), list, from, to)),
       field("Ordre", h("span.inline", null, move("Monter", -1, at === 0), move("Descendre", 1, at === items.length - 1))),
       checkRow(
-        list === "scenes" ? "Passe avec « Scène + » et « Scène − »" : "Passe avec « Preset suivant »",
+        list === "scenes" ? "Passe avec « Scène + » et « Scène − »" : "Passe avec « Preset suivant » et « Preset précédent »",
         m.inCycle(govee(), list, item.name),
         () => edit(() => m.toggleCycle(govee(), list, item.name), true),
       ),
