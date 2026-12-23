@@ -1,4 +1,4 @@
-//! Modèle de configuration de Angband (format propre, versionné).
+//! Modèle de configuration d'Angband (format propre, versionné).
 
 pub mod store;
 
@@ -264,6 +264,9 @@ pub enum ButtonAction {
     /// Mode de frappe : disposition Windows, couche et teinte du clavier.
     KeyboardMode {
         name: String,
+        /// Un second appui revient au premier mode de la liste.
+        #[serde(default)]
+        toggle: bool,
     },
     KeyboardModeNext,
     KeyboardLayer {

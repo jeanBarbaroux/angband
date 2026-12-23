@@ -6,7 +6,7 @@ Conception complète : [`docs/superpowers/specs/2026-12-22-potard-design.md`](su
 
 ## État actuel
 
-Les cinq parties sont écrites. **Seule la partie 1 (le cœur) a été essayée sur le matériel.** Les parties 2 à 5 et les corrections du 23 décembre ont été faites sans PCPanel, sans ampoules et hors du réseau de la maison.
+Les six parties sont écrites. **Seule la partie 1 (le cœur) a été essayée sur le matériel.** Les parties 2 à 6 et les corrections du 23 décembre ont été faites sans PCPanel, sans ampoules et hors du réseau de la maison.
 
 | Partie | Où | Vérifié par |
 |---|---|---|
@@ -15,8 +15,27 @@ Les cinq parties sont écrites. **Seule la partie 1 (le cœur) a été essayée 
 | 3. Réglages | `app/ui`, `app/src/window.rs` | tests du modèle, vraie fenêtre ouverte avec la config de test (sans PCPanel) |
 | 4. Volume par site | `extension/`, `angband-net/src/browser.rs` | tests, et essai complet avec Firefox Developer Edition |
 | 5. OBS, Voicemeeter | `angband-net/src/obs.rs`, `angband-win/src/voicemeeter.rs` | tests, faux serveur OBS ; jamais avec les vrais logiciels |
+| 6. Clavier | `angband-keyboard`, `app/ui/keyboard.js`, `firmware/moonlander` | tests avec un clavier simulé, vraie fenêtre ; jamais avec un Moonlander |
 
 ## À vérifier à la maison
+
+### Passage à Angband
+
+- [ ] Au premier lancement, la config de Potard est reprise et Potard quitte le démarrage de Windows. Désinstaller ensuite Potard.
+- [ ] Réinstaller l'extension Firefox : son identifiant a changé avec le nom.
+
+### Clavier, dans cet ordre
+
+- [ ] Ajouter bépo, azerty et qwerty dans Windows (Paramètres, Langue, Français, Options, Claviers).
+- [ ] Télécharger depuis Oryx le firmware actuel et le garder : c'est le retour en arrière.
+- [ ] Brancher le clavier avec Angband ouvert, **avant de flasher** : l'onglet Clavier doit parler du firmware d'origine. S'il annonce une révision B, ne pas flasher.
+- [ ] Flasher `angband-moonlander.bin` ; la diode Moonlander passe au vert.
+- [ ] Ouvrir le profil (« Profil », « Ouvrir un fichier »), puis vérifier quelques touches, couleurs et couches.
+- [ ] Touches Azerty et Qwerty : un appui y passe, un second revient au bépo. Essayer dans plusieurs applications.
+- [ ] Macros : « Autoriser », puis tenir les deux touches qui clignotent.
+- [ ] Débrancher et rebrancher : le profil est toujours là, sans réécriture longue.
+
+### Le reste
 
 - [ ] **Import de GoveeControl.** Le format exact de `devices.json`, `config.json` et `state.json` n'était pas connu : l'import accepte plusieurs écritures. Lire `%APPDATA%\Angband\logs\` après le premier lancement. Une action non comprise reste sur l'ancien script, qui continue de marcher. La config d'avant est dans `config.avant-govee.json`.
 - [ ] Ampoules : slider (0 = éteint), scène +/−, scène orange, bouton « Identifier ». Rien ne doit partir au changement de profil tant que le slider n'a pas bougé.

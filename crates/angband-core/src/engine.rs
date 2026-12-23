@@ -352,8 +352,11 @@ impl<B: Backend> Engine<B> {
                 self.switch_profile(name, out);
                 Ok(())
             }
-            ButtonAction::KeyboardMode { name } => {
-                self.set_mode(name, out);
+            ButtonAction::KeyboardMode { name, toggle } => {
+                let kb = &self.config.keyboard;
+                let active = self.mode.current(kb).is_some_and(|m| &m.name == name);
+                let home = kb.modes.first().filter(|_| *toggle && active).map(|m| m.name.clone());
+                self.set_mode(home.as_ref().unwrap_or(name), out);
                 Ok(())
             }
             ButtonAction::KeyboardModeNext => {
@@ -881,6 +884,23 @@ mod tests {
         e.handle(EngineInput::KeyboardAction(0), now);
         e.handle(EngineInput::KeyboardAction(9), now); // sans action : rien
         assert_eq!(f.calls(), [Call::Media(MediaKey::PlayPause)]);
+    }
+
+    #[test]
+    fn toggled_mode_comes_back_to_the_first_one() {
+        let (mut e, _) = keyboard_engine();
+        let now = Instant::now();
+        let mut cfg = e.config().clone();
+        cfg.keyboard.actions[0].action = Some(ButtonAction::KeyboardMode {
+            name: "Qwerty".into(),
+            toggle: true,
+        });
+        e.handle(EngineInput::ConfigReplaced(cfg), now);
+        let first = e.config().keyboard.modes[0].name.clone();
+        for expected in ["Qwerty", &first, "Qwerty"] {
+            let out = e.handle(EngineInput::KeyboardAction(0), now);
+            assert_eq!(out, [EngineOutput::KeyboardMode(expected.into())]);
+        }
     }
 
     #[test]

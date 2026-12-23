@@ -427,7 +427,7 @@ fn offer_disable_official(app: &AppHandle) {
     app.dialog()
         .message(
             "Le logiciel PCPanel officiel est actif. Le fermer et désactiver son démarrage automatique ?\n\n\
-             (Réversible depuis le menu de Angband.)",
+             (Réversible depuis le menu d'Angband.)",
         )
         .title("Angband")
         .buttons(MessageDialogButtons::OkCancelCustom("Oui".into(), "Non".into()))
@@ -449,7 +449,7 @@ fn offer_remove_dimmers(app: &AppHandle) {
     app.dialog()
         .message(
             "Angband pilote maintenant les ampoules Govee lui-même. Retirer « Govee variateurs » du démarrage de Windows ?\n\n\
-             (Le raccourci est mis de côté dans le dossier de Angband ; rien d'autre n'est supprimé.)",
+             (Le raccourci est mis de côté dans le dossier d'Angband ; rien d'autre n'est supprimé.)",
         )
         .title("Angband")
         .buttons(MessageDialogButtons::OkCancelCustom("Oui".into(), "Non".into()))

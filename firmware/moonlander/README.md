@@ -2,7 +2,7 @@
 
 Vial (GPL-2.0-or-later) avec trois ajouts : couleurs par couche, changement de couche depuis le PC, touches « action Angband ». Le code ajouté est sous la même licence.
 
-**Matériel : Moonlander Mark I, révision A** (USB `3297:1969`). La révision B (`3297:1972`) a un autre chargeur de démarrage et n'est pas prise en charge. L'onglet Clavier de Angband dit laquelle est branchée.
+**Matériel : Moonlander Mark I, révision A** (USB `3297:1969`). La révision B (`3297:1972`) a un autre chargeur de démarrage et n'est pas prise en charge. L'onglet Clavier d'Angband dit laquelle est branchée.
 
 ## Obtenir le fichier
 

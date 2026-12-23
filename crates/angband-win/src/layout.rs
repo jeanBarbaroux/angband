@@ -10,8 +10,8 @@ use windows::Win32::System::Registry::{
     RRF_RT_REG_SZ,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    LoadKeyboardLayoutW, MapVirtualKeyExW, ToUnicodeEx, HKL, KLF_NOTELLSHELL, MAPVK_VSC_TO_VK_EX, VK_CONTROL, VK_MENU,
-    VK_SHIFT,
+    GetKeyboardLayoutList, LoadKeyboardLayoutW, MapVirtualKeyExW, ToUnicodeEx, UnloadKeyboardLayout, HKL,
+    KLF_NOTELLSHELL, MAPVK_VSC_TO_VK_EX, VK_CONTROL, VK_MENU, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, PostMessageW, GUITHREADINFO,
@@ -142,6 +142,15 @@ fn handle(id: &str) -> Result<HKL, BackendError> {
     unsafe { LoadKeyboardLayoutW(&HSTRING::from(id), KLF_NOTELLSHELL) }.map_err(|e| BackendError::Os(e.to_string()))
 }
 
+/// Dispositions chargées dans la session.
+fn loaded() -> Vec<isize> {
+    unsafe {
+        let mut all = vec![HKL::default(); GetKeyboardLayoutList(None).max(0) as usize];
+        let n = GetKeyboardLayoutList(Some(&mut all)).max(0) as usize;
+        all.iter().take(n).map(|h| h.0 as isize).collect()
+    }
+}
+
 /// Fenêtre qui reçoit les frappes.
 fn focused_window() -> Option<HWND> {
     unsafe {
@@ -179,10 +188,11 @@ pub fn activate(id: &str) -> BackendResult {
 }
 
 /// Caractères de chaque touche, par code HID : seule, avec Maj, avec AltGr, avec les deux.
-/// Une touche morte donne son accent.
+/// Une touche morte donne `◌` suivi de son accent.
 pub fn legends(id: &str) -> Result<BTreeMap<u16, [String; 4]>, BackendError> {
+    let before = loaded();
     let layout = handle(id)?;
-    Ok(SCANCODES
+    let map = SCANCODES
         .iter()
         .map(|&(hid, scan)| {
             let text = |shift, altgr| character(layout, scan, shift, altgr);
@@ -196,7 +206,12 @@ pub fn legends(id: &str) -> Result<BTreeMap<u16, [String; 4]>, BackendError> {
                 ],
             )
         })
-        .collect())
+        .collect();
+    // Lire une disposition ne doit pas l'ajouter à la barre des langues.
+    if !before.contains(&(layout.0 as isize)) {
+        let _ = unsafe { UnloadKeyboardLayout(layout) };
+    }
+    Ok(map)
 }
 
 fn character(layout: HKL, scan: u32, shift: bool, altgr: bool) -> String {
@@ -215,15 +230,23 @@ fn character(layout: HKL, scan: u32, shift: bool, altgr: bool) -> String {
         ToUnicodeEx(vk, scan, &keys, &mut buf, 4, Some(layout))
     };
     let len = (n.unsigned_abs() as usize).min(buf.len());
-    String::from_utf16_lossy(&buf[..len])
+    let text: String = String::from_utf16_lossy(&buf[..len])
         .chars()
         .filter(|c| !c.is_control())
-        .collect()
+        .collect();
+    if n < 0 && !text.is_empty() {
+        format!("◌{text}")
+    } else {
+        text
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Les dispositions chargées sont communes à la session.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
     fn rejects_unknown_layouts() {
@@ -235,6 +258,7 @@ mod tests {
     /// Ces trois dispositions sont livrées avec Windows.
     #[test]
     fn legends_follow_the_layout() {
+        let _one_at_a_time = ONE.lock().unwrap();
         let key = |id: &str, hid: u16| legends(id).unwrap()[&hid].clone();
         assert_eq!(key("00000409", 0x14)[..2], ["q", "Q"]);
         assert_eq!(key("0000040C", 0x14)[..2], ["a", "A"]);
@@ -242,12 +266,22 @@ mod tests {
         assert_eq!(key("0002040C", 0x1A)[0], "é");
         assert_eq!(key("0000040C", 0x08)[2], "€");
         // Touche morte : l'accent circonflexe de l'azerty.
-        assert_eq!(key("0000040C", 0x2F)[0], "^");
+        assert_eq!(key("0000040C", 0x2F)[0], "◌^");
     }
 
     #[test]
     fn usual_layouts_are_listed() {
         let ids: Vec<_> = list().into_iter().map(|l| l.id).collect();
         assert!(USUAL.iter().all(|u| ids.iter().any(|i| i == u)), "{ids:?}");
+    }
+
+    #[test]
+    fn legends_leave_the_session_as_it_was() {
+        let _one_at_a_time = ONE.lock().unwrap();
+        let before = loaded();
+        for id in USUAL {
+            legends(id).unwrap();
+        }
+        assert_eq!(loaded(), before);
     }
 }

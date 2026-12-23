@@ -64,6 +64,7 @@ pub fn handler() -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
         import_govee,
         export_extension,
         keyboard_mode,
+        keyboard_layer,
         keyboard_unlock,
         key_layouts,
         key_legends,
@@ -222,6 +223,11 @@ fn export_extension() -> Result<String, String> {
 #[tauri::command]
 fn keyboard_mode(state: State<AppState>, name: String) {
     send(&state, EngineInput::KeyboardMode(name));
+}
+
+#[tauri::command]
+fn keyboard_layer(state: State<AppState>, layer: u8) -> Result<(), String> {
+    state.services.keyboard.set_layer(layer).map_err(|e| e.to_string())
 }
 
 /// Attend que l'utilisateur maintienne les touches de déverrouillage, pour accepter ses macros.

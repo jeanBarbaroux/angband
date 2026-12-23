@@ -1,4 +1,4 @@
-# Système visuel de Angband
+# Système visuel d'Angband
 
 La fenêtre s'inspire des consoles de mixage de studio. Les valeurs sont les variables CSS en tête de `app/ui/style.css`.
 
@@ -20,6 +20,10 @@ C'est le seul élément expressif. Le reste se tait.
 | `--face` | `#15181a` | façade de la PCPanel, rails |
 
 Le crème est le seul accent : il veut dire « choisi » ou « à faire ». Les autres couleurs vives viennent des LED et des ampoules, donc des réglages de l'utilisateur.
+
+## Le Moonlander
+
+Dessiné sur la même façade noire que la PCPanel. Chaque touche porte ce qu'elle écrira vraiment : les lettres viennent de Windows, selon le mode de frappe. La couleur d'une touche est celle de sa LED. Sous le dessin, les listes ; à droite, le détail, comme pour les ampoules.
 
 ## Typographie
 

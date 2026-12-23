@@ -79,7 +79,7 @@ pub fn startup_shortcut() -> Option<PathBuf> {
     path.exists().then_some(path)
 }
 
-/// Le déplace à côté de la config de Angband : il suffit de le remettre pour revenir en arrière.
+/// Le déplace à côté de la config d'Angband : il suffit de le remettre pour revenir en arrière.
 pub fn remove_startup_shortcut() {
     let Some(from) = startup_shortcut() else { return };
     let to = config_path().with_file_name(SHORTCUT);

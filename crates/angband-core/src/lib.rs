@@ -1,4 +1,4 @@
-//! Cœur de Angband : configuration, import, calculs et moteur d'actions.
+//! Cœur d'Angband : configuration, import, calculs et moteur d'actions.
 
 pub mod backend;
 pub mod config;

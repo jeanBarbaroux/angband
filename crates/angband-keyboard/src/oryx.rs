@@ -98,7 +98,7 @@ impl Converter {
             _ if index == 0 => "Base".to_owned(),
             _ => format!("Couche {index}"),
         };
-        let mut layer = Layer::filled(name.clone(), KC_NO);
+        let mut layer = Layer::filled(name.clone(), KC_TRANSPARENT);
         let layer_color = color(&l["color"]);
         for (n, k) in l["keys"].as_array().into_iter().flatten().take(KEY_COUNT).enumerate() {
             let place = format!("{name}, touche {}", n + 1);
@@ -117,7 +117,8 @@ impl Converter {
         let (double_tap, tap_hold) = (step("doubleTap"), step("tapHold"));
         if double_tap.is_none() && tap_hold.is_none() {
             return match (tap, hold) {
-                (None, None) => KC_NO,
+                // Dans Oryx, une touche vide laisse passer celle de la couche du dessous.
+                (None, None) => KC_TRANSPARENT,
                 (Some(t), None) => t,
                 (None, Some(h)) => h,
                 (Some(t), Some(h)) => combine(t, h).unwrap_or_else(|| self.dance(k, [t, h, 0, 0], place)),
@@ -281,11 +282,12 @@ mod tests {
             { "tap": { "code": "BP_EACU" } },
             { "tap": { "code": "KC_A" }, "doubleTap": { "code": "KC_B" }, "tappingTerm": 150 },
             { "tap": { "code": "KC_INCONNU" } },
+            { "tap": null, "hold": null },
         ]));
         let k = |i: usize| r.profile.layers[0].keys[ORDER[i]];
         assert_eq!(
-            [k(0), k(1), k(2), k(3), k(4), k(5), k(6), k(7), k(8)],
-            [0x04, 0x211D, 0x4135, 0x5262, 0x0F00, 0x0106, 0x1A, 0x5700, 0]
+            [k(0), k(1), k(2), k(3), k(4), k(5), k(6), k(7), k(8), k(9)],
+            [0x04, 0x211D, 0x4135, 0x5262, 0x0F00, 0x0106, 0x1A, 0x5700, 0, 1]
         );
         assert_eq!(r.profile.layers[0].colors[0], Some(Rgb(255, 0, 0)));
         assert_eq!(
@@ -297,6 +299,22 @@ mod tests {
             (r.profile.name.as_str(), r.profile.layers[0].name.as_str()),
             ("Mon layout", "Base")
         );
+    }
+
+    /// Oryx emploie encore des noms que QMK a changés.
+    #[test]
+    fn former_qmk_names_are_known() {
+        let names = [
+            "BP_ECUT",
+            "BP_DQOT",
+            "BP_LGIL",
+            "BP_DCRC",
+            "BP_APOS",
+            "FR_CCIRC",
+            "KC_MS_BTN1",
+        ];
+        let keys: Vec<Value> = names.iter().map(|n| json!({ "tap": { "code": n } })).collect();
+        assert_eq!(run(json!(keys)).warnings, Vec::<String>::new());
     }
 
     #[test]

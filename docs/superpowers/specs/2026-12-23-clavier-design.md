@@ -10,7 +10,7 @@ Angband devient le cœur domotique de l'appartement et du PC. Le Moonlander doit
 
 - Régler dans Angband tout ce qu'offrait Oryx : touches, couches, appui long, double appui, combos, macros, couleurs, délais.
 - Changer de disposition Windows (bépo, azerty, qwerty) à la main ou selon l'appli au premier plan, avec la couche et la couleur qui vont avec.
-- Une touche du clavier peut lancer n'importe quelle action de Angband (scène, volume, OBS…).
+- Une touche du clavier peut lancer n'importe quelle action d'Angband (scène, volume, OBS…).
 - Voir les lettres réellement produites par chaque touche dans la disposition choisie.
 
 ## Hors sujet
@@ -32,7 +32,7 @@ B2 est retenue. Vial (GPL) fournit déjà un firmware Moonlander réglable par U
 
 | Morceau | Rôle |
 |---|---|
-| `firmware/moonlander/` | keymap Vial de Angband, compilé par GitHub (`firmware.yml`) |
+| `firmware/moonlander/` | keymap Vial d'Angband, compilé par GitHub (`firmware.yml`) |
 | `crates/angband-core/src/keyboard.rs` | modèle : profils, modes, règles |
 | `crates/angband-keyboard/` | protocole, synchronisation, thread USB |
 | `crates/angband-win/src/layout.rs` | dispositions Windows et lettres produites |
@@ -68,3 +68,9 @@ Une couleur `0 0 0` veut dire « pas de couleur » : l'animation reste visible.
 ## À vérifier sur le matériel
 
 Tout ce qui touche au clavier : flash, écriture en mémoire, couleurs, ordre des LED, touches de déverrouillage.
+
+## Ajouts pendant la réalisation
+
+- **Bascule de mode.** Une action « Mode de frappe » peut revenir au premier mode au second appui. La couche de base suffit alors pour les trois dispositions : le clavier envoie des positions, Windows choisit les lettres.
+- **Fichiers de profil.** Un profil s'enregistre et s'ouvre en JSON, avec les actions que ses touches lancent.
+- **Reprise d'Oryx, une fois.** Une touche vide d'Oryx laisse passer la couche du dessous. Les anciens noms QMK qu'Oryx emploie encore sont dans `keynames.tsv`.
