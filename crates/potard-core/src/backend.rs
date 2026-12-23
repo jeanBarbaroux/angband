@@ -2,7 +2,7 @@
 
 use potard_hid::Packet;
 
-use crate::config::{EndTarget, MediaKey, MuteMode, VoicemeeterButton, VoicemeeterDial};
+use crate::config::{EndTarget, MediaKey, MuteMode, Rgb, VoicemeeterButton, VoicemeeterDial};
 use crate::govee::GoveeCommand;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -23,13 +23,35 @@ pub type BackendResult = Result<(), BackendError>;
 #[derive(Debug, Clone, PartialEq)]
 pub enum External {
     Govee(GoveeCommand),
-    ObsVolume { source: String, level: f32 },
-    ObsScene { scene: String },
-    ObsMute { source: String, mode: MuteMode },
-    VoicemeeterDial { dial: VoicemeeterDial, level: f32 },
+    ObsVolume {
+        source: String,
+        level: f32,
+    },
+    ObsScene {
+        scene: String,
+    },
+    ObsMute {
+        source: String,
+        mode: MuteMode,
+    },
+    VoicemeeterDial {
+        dial: VoicemeeterDial,
+        level: f32,
+    },
     VoicemeeterButton(VoicemeeterButton),
-    SiteVolume { site: String, level: f32 },
-    SiteMute { site: String, mode: MuteMode },
+    SiteVolume {
+        site: String,
+        level: f32,
+    },
+    SiteMute {
+        site: String,
+        mode: MuteMode,
+    },
+    /// Disposition de clavier de Windows.
+    KeyLayout(String),
+    KeyboardLayer(u8),
+    /// Teinte passagère ; `None` : aucune.
+    KeyboardTint(Option<Rgb>),
 }
 
 pub trait Backend: Send {

@@ -6,6 +6,7 @@ pub mod control;
 pub mod engine;
 pub mod govee;
 pub mod govee_import;
+pub mod keyboard;
 pub mod legacy;
 pub mod lighting_pro;
 

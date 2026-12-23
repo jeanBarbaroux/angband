@@ -10,6 +10,7 @@ use crate::backend::{Backend, BackendError, BackendResult, External};
 use crate::config::*;
 use crate::control::{analog_level, Debouncer};
 use crate::govee::{GoveeAct, Look, SeenLight};
+use crate::keyboard::{KeyboardProfile, ModeState};
 use crate::lighting_pro::encode_pro;
 
 /// Course minimale (sur 255, soit 2 %) avant qu'une commande prenne la main sur une ampoule.
@@ -23,6 +24,13 @@ pub enum EngineInput {
     ConfigReplaced(Config),
     UpdateSettings(Settings),
     GoveeSeen(Vec<SeenLight>),
+    /// Le clavier est prêt ; son contenu n'est utile que si aucun profil n'existe.
+    KeyboardReady(Option<KeyboardProfile>),
+    /// Touche « action Potard ».
+    KeyboardAction(u8),
+    KeyboardMode(String),
+    /// Application au premier plan.
+    Focus(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -32,6 +40,7 @@ pub enum EngineOutput {
     ConfigChanged(Config),
     Connection { serial: Option<String> },
     Analog { index: u8, value: u8 },
+    KeyboardMode(String),
 }
 
 pub struct Engine<B: Backend> {
@@ -43,6 +52,7 @@ pub struct Engine<B: Backend> {
     /// Position de repos de chaque commande ; `None` une fois qu'elle a pris la main (Govee).
     rest: [Rest; ANALOG_COUNT],
     failing: HashSet<String>,
+    mode: ModeState,
 }
 
 /// Règle « le premier mouvement prend la main » pour les ampoules.
@@ -63,6 +73,7 @@ impl<B: Backend> Engine<B> {
             positions: [None; ANALOG_COUNT],
             rest: [Rest::Unknown; ANALOG_COUNT],
             failing: HashSet::new(),
+            mode: ModeState::default(),
         }
     }
 
@@ -129,6 +140,7 @@ impl<B: Backend> Engine<B> {
             }
             EngineInput::ConfigReplaced(cfg) => {
                 self.config = cfg;
+                self.config.keyboard.repair();
                 if let Some(dev) = self.active.as_ref().and_then(|s| self.config.devices.get_mut(s)) {
                     dev.repair_current();
                 }
@@ -143,8 +155,63 @@ impl<B: Backend> Engine<B> {
                     out.push(EngineOutput::ConfigChanged(self.config.clone()));
                 }
             }
+            EngineInput::KeyboardReady(content) => {
+                if let (Some(mut profile), true) = (content, self.config.keyboard.profiles.is_empty()) {
+                    profile.name = "Clavier".into();
+                    self.config.keyboard.profiles.push(profile);
+                    self.config.keyboard.repair();
+                    out.push(EngineOutput::ConfigChanged(self.config.clone()));
+                }
+                // Le clavier repart de sa couche de base : on lui redonne celle du mode en cours.
+                if self.mode.chosen() {
+                    self.apply_mode(false);
+                }
+            }
+            EngineInput::KeyboardAction(i) => {
+                let action = self
+                    .config
+                    .keyboard
+                    .actions
+                    .get(usize::from(i))
+                    .and_then(|a| a.action.clone());
+                if let Some(action) = action {
+                    self.run_action(format!("touche{i}"), &action, &mut out);
+                }
+            }
+            EngineInput::KeyboardMode(name) => self.set_mode(&name, &mut out),
+            EngineInput::Focus(exe) => {
+                if let Some(name) = self.mode.on_focus(&self.config.keyboard, &exe) {
+                    self.set_mode(&name, &mut out);
+                }
+            }
         }
         out
+    }
+
+    fn set_mode(&mut self, name: &str, out: &mut Vec<EngineOutput>) {
+        if self.config.keyboard.mode(name).is_none() {
+            tracing::warn!("mode de frappe inconnu : {name}");
+            return;
+        }
+        self.mode.set(name);
+        self.apply_mode(true);
+        out.push(EngineOutput::KeyboardMode(name.to_owned()));
+    }
+
+    fn apply_mode(&mut self, with_layout: bool) {
+        let Some(mode) = self.mode.current(&self.config.keyboard).cloned() else {
+            return;
+        };
+        if let (Some(layout), true) = (mode.layout, with_layout) {
+            let r = self.backend.external(External::KeyLayout(layout));
+            self.report("disposition".into(), r);
+        }
+        if let Some(layer) = mode.layer {
+            let r = self.backend.external(External::KeyboardLayer(layer));
+            self.report("couche du clavier".into(), r);
+        }
+        let r = self.backend.external(External::KeyboardTint(mode.color));
+        self.report("teinte du clavier".into(), r);
     }
 
     /// Comme `handle` pour chaque entrée, mais seule la dernière valeur de chaque commande
@@ -246,8 +313,12 @@ impl<B: Backend> Engine<B> {
             return;
         }
         let Some(action) = action else { return };
+        self.run_action(format!("button{i}"), &action, out);
+    }
+
+    fn run_action(&mut self, key: String, action: &ButtonAction, out: &mut Vec<EngineOutput>) {
         let b = &mut self.backend;
-        let result = match &action {
+        let result = match action {
             ButtonAction::Keystroke { keys } => b.keystroke(keys),
             ButtonAction::Run { command } => b.run(command),
             ButtonAction::Media { key } => b.media(*key),
@@ -281,8 +352,29 @@ impl<B: Backend> Engine<B> {
                 self.switch_profile(name, out);
                 Ok(())
             }
+            ButtonAction::KeyboardMode { name } => {
+                self.set_mode(name, out);
+                Ok(())
+            }
+            ButtonAction::KeyboardModeNext => {
+                if let Some(name) = self.mode.next(&self.config.keyboard) {
+                    self.set_mode(&name, out);
+                }
+                Ok(())
+            }
+            ButtonAction::KeyboardLayer { layer } => b.external(External::KeyboardLayer(*layer)),
+            ButtonAction::KeyboardProfile { name } => {
+                let kb = &mut self.config.keyboard;
+                if kb.profiles.iter().any(|p| &p.name == name) {
+                    kb.current_profile = name.clone();
+                    out.push(EngineOutput::ConfigChanged(self.config.clone()));
+                    Ok(())
+                } else {
+                    Err(BackendError::TargetNotFound(name.clone()))
+                }
+            }
         };
-        self.report(format!("button{i}"), result);
+        self.report(key, result);
     }
 
     fn switch_profile(&mut self, name: &str, out: &mut Vec<EngineOutput>) {
@@ -349,6 +441,7 @@ pub fn run_engine<B: Backend>(mut engine: Engine<B>, rx: Receiver<EngineInput>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keyboard::{KeyAction, Mode, Rule};
     use crate::legacy::import_legacy;
     use potard_hid::Packet;
     use std::sync::{Arc, Mutex};
@@ -748,5 +841,86 @@ mod tests {
         e.handle(dev(DeviceEvent::Disconnected), Instant::now());
         e.handle(analog(6, 255), Instant::now());
         assert_eq!(fake.calls(), vec![]);
+    }
+
+    fn keyboard_engine() -> (Engine<Fake>, Fake) {
+        let mut cfg = Config::default();
+        let mode = |name: &str, layout: &str, layer| Mode {
+            name: name.into(),
+            layout: Some(layout.into()),
+            layer,
+            color: None,
+        };
+        cfg.keyboard.modes = vec![mode("Bépo", "0002040C", Some(0)), mode("Qwerty", "00000409", Some(2))];
+        cfg.keyboard.rules = vec![Rule {
+            apps: vec!["jeu.exe".into()],
+            mode: "Qwerty".into(),
+        }];
+        cfg.keyboard.actions = vec![KeyAction {
+            name: "Pause".into(),
+            action: Some(ButtonAction::Media {
+                key: MediaKey::PlayPause,
+            }),
+        }];
+        let f = Fake::default();
+        (Engine::new(cfg, f.clone()), f)
+    }
+
+    fn mode_calls(layout: &str, layer: u8) -> Vec<Call> {
+        vec![
+            Call::External(External::KeyLayout(layout.into())),
+            Call::External(External::KeyboardLayer(layer)),
+            Call::External(External::KeyboardTint(None)),
+        ]
+    }
+
+    #[test]
+    fn keyboard_works_without_a_panel() {
+        let (mut e, f) = keyboard_engine();
+        let now = Instant::now();
+        e.handle(EngineInput::KeyboardAction(0), now);
+        e.handle(EngineInput::KeyboardAction(9), now); // sans action : rien
+        assert_eq!(f.calls(), [Call::Media(MediaKey::PlayPause)]);
+    }
+
+    #[test]
+    fn focus_rule_switches_layout_and_layer_then_back() {
+        let (mut e, f) = keyboard_engine();
+        let now = Instant::now();
+        assert!(e.handle(EngineInput::Focus("firefox.exe".into()), now).is_empty());
+        let out = e.handle(EngineInput::Focus("jeu.exe".into()), now);
+        assert_eq!(out, [EngineOutput::KeyboardMode("Qwerty".into())]);
+        assert_eq!(f.calls(), mode_calls("00000409", 2));
+        f.clear();
+        e.handle(EngineInput::Focus("firefox.exe".into()), now);
+        assert_eq!(f.calls(), mode_calls("0002040C", 0));
+    }
+
+    #[test]
+    fn plugging_the_keyboard_restores_the_layer_but_not_the_layout() {
+        let (mut e, f) = keyboard_engine();
+        let now = Instant::now();
+        e.handle(EngineInput::KeyboardReady(None), now);
+        assert!(f.calls().is_empty(), "rien tant qu'aucun mode n'a été choisi");
+        e.handle(EngineInput::KeyboardMode("Qwerty".into()), now);
+        f.clear();
+        e.handle(EngineInput::KeyboardReady(None), now);
+        assert_eq!(f.calls(), mode_calls("00000409", 2)[1..]);
+    }
+
+    #[test]
+    fn keyboard_content_is_adopted_only_without_a_profile() {
+        let (mut e, _) = keyboard_engine();
+        let now = Instant::now();
+        assert_eq!(
+            e.handle(EngineInput::KeyboardReady(Some(KeyboardProfile::default())), now)
+                .len(),
+            1
+        );
+        assert_eq!(e.config().keyboard.current_profile, "Clavier");
+        assert!(e
+            .handle(EngineInput::KeyboardReady(Some(KeyboardProfile::default())), now)
+            .is_empty());
+        assert_eq!(e.config().keyboard.profiles.len(), 1);
     }
 }

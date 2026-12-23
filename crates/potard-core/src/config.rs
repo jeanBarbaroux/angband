@@ -8,6 +8,7 @@ use std::fmt;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::govee::{GoveeConfig, GoveeOp};
+use crate::keyboard::KeyboardConfig;
 
 pub const CONFIG_VERSION: u32 = 1;
 pub const ANALOG_COUNT: usize = 9;
@@ -25,6 +26,8 @@ pub struct Config {
     pub settings: Settings,
     #[serde(default)]
     pub govee: GoveeConfig,
+    #[serde(default)]
+    pub keyboard: KeyboardConfig,
 }
 
 impl Default for Config {
@@ -34,6 +37,7 @@ impl Default for Config {
             devices: BTreeMap::new(),
             settings: Settings::default(),
             govee: GoveeConfig::default(),
+            keyboard: KeyboardConfig::default(),
         }
     }
 }
@@ -212,20 +216,62 @@ pub enum AnalogAction {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum ButtonAction {
-    Keystroke { keys: String },
-    Run { command: String },
-    Media { key: MediaKey },
-    EndProgram { target: EndTarget },
-    SetDefaultDevice { device: String },
-    ToggleDefaultDevice { devices: Vec<String> },
-    MuteApp { app: String, mode: MuteMode },
-    MuteDevice { device: Option<String>, mode: MuteMode },
-    ObsSetScene { scene: String },
-    ObsMuteSource { source: String, mode: MuteMode },
+    Keystroke {
+        keys: String,
+    },
+    Run {
+        command: String,
+    },
+    Media {
+        key: MediaKey,
+    },
+    EndProgram {
+        target: EndTarget,
+    },
+    SetDefaultDevice {
+        device: String,
+    },
+    ToggleDefaultDevice {
+        devices: Vec<String>,
+    },
+    MuteApp {
+        app: String,
+        mode: MuteMode,
+    },
+    MuteDevice {
+        device: Option<String>,
+        mode: MuteMode,
+    },
+    ObsSetScene {
+        scene: String,
+    },
+    ObsMuteSource {
+        source: String,
+        mode: MuteMode,
+    },
     Voicemeeter(VoicemeeterButton),
-    Profile { name: String },
-    Govee { target: String, op: GoveeOp },
-    SiteMute { site: String, mode: MuteMode },
+    Profile {
+        name: String,
+    },
+    Govee {
+        target: String,
+        op: GoveeOp,
+    },
+    SiteMute {
+        site: String,
+        mode: MuteMode,
+    },
+    /// Mode de frappe : disposition Windows, couche et teinte du clavier.
+    KeyboardMode {
+        name: String,
+    },
+    KeyboardModeNext,
+    KeyboardLayer {
+        layer: u8,
+    },
+    KeyboardProfile {
+        name: String,
+    },
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
