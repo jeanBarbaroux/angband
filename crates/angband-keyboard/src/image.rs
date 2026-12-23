@@ -133,7 +133,9 @@ pub fn image_of(p: &KeyboardProfile, caps: &Caps, now: &Image) -> Result<Image, 
 pub fn profile_of(img: &Image) -> KeyboardProfile {
     let mut layers: Vec<Layer> = img
         .keymap
-        .chunks_exact(LAYER_BYTES)
+        .as_chunks::<LAYER_BYTES>()
+        .0
+        .iter()
         .zip(&img.colors)
         .enumerate()
         .map(|(i, (bytes, colors))| Layer {
@@ -229,7 +231,7 @@ fn used<T>(rows: &[[u8; 10]], is_used: fn(&[u8; 10]) -> bool, f: impl Fn(&[u8; 1
 
 fn words(w: [u16; 5]) -> [u8; 10] {
     let mut out = [0; 10];
-    for (o, v) in out.chunks_exact_mut(2).zip(w) {
+    for (o, v) in out.as_chunks_mut::<2>().0.iter_mut().zip(w) {
         o.copy_from_slice(&v.to_le_bytes());
     }
     out

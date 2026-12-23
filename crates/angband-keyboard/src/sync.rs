@@ -185,7 +185,7 @@ pub mod tests {
                     let after = u16::from_le_bytes([p[2], p[3]]);
                     p = [0xFF; 32];
                     let ids = self.settings.iter().map(|s| s.0).filter(|i| *i > after);
-                    for (slot, id) in p.chunks_exact_mut(2).zip(ids) {
+                    for (slot, id) in p.as_chunks_mut::<2>().0.iter_mut().zip(ids) {
                         slot.copy_from_slice(&id.to_le_bytes());
                     }
                 }

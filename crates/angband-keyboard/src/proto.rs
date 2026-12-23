@@ -150,7 +150,9 @@ pub fn read_settings(w: &mut impl Wire) -> WireResult<BTreeMap<u16, u32>> {
         let [lo, hi] = after.to_le_bytes();
         let r = w.request(packet(&[0xFE, 0x09, lo, hi]))?;
         let page: Vec<u16> = r
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| u16::from_le_bytes([c[0], c[1]]))
             .take_while(|id| *id != 0xFFFF)
             .filter(|id| *id > after)
@@ -209,7 +211,7 @@ pub fn read_colors(w: &mut impl Wire, layer: u8, leds: usize) -> WireResult<Vec<
     while out.len() < leds {
         let n = (leds - out.len()).min(COLORS_PER_PACKET);
         let r = ours(w, &[REQUEST, 3, layer, out.len() as u8, n as u8])?;
-        out.extend(r[5..5 + n * 3].chunks_exact(3).map(|c| [c[0], c[1], c[2]]));
+        out.extend(r[5..5 + n * 3].as_chunks::<3>().0.iter().map(|c| [c[0], c[1], c[2]]));
     }
     Ok(out)
 }
@@ -246,7 +248,9 @@ pub fn lock_status(w: &mut impl Wire) -> WireResult<Lock> {
         unlocked: r[0] == 1,
         in_progress: r[1] == 1,
         keys: r[2..]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| (c[0], c[1]))
             .take_while(|k| *k != (0xFF, 0xFF))
             .collect(),
