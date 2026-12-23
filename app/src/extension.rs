@@ -3,7 +3,7 @@
 use std::io::{Cursor, Write};
 use std::path::PathBuf;
 
-use potard_core::config::store::config_path;
+use angband_core::config::store::config_path;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
@@ -36,9 +36,9 @@ fn archive() -> zip::result::ZipResult<Vec<u8>> {
     Ok(zip.finish()?.into_inner())
 }
 
-/// Écrit `potard-firefox.xpi` à côté de la config et renvoie son chemin.
+/// Écrit `angband-firefox.xpi` à côté de la config et renvoie son chemin.
 pub fn export() -> Result<PathBuf, String> {
-    let path = config_path().with_file_name("potard-firefox.xpi");
+    let path = config_path().with_file_name("angband-firefox.xpi");
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }

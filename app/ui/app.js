@@ -517,7 +517,7 @@ function controlsView() {
     return h(
       "div.single",
       null,
-      h("div.empty", null, h("h1", null, "Branche ta PCPanel Pro"), h("p.soft", null, "Potard la reconnaît tout seul et crée un premier profil.")),
+      h("div.empty", null, h("h1", null, "Branche ta PCPanel Pro"), h("p.soft", null, "Angband la reconnaît tout seul et crée un premier profil.")),
     );
   }
   const right =
@@ -803,8 +803,8 @@ function browserView() {
     null,
     h("li", null, h("div.inline", null, "Crée le fichier de l'extension.", button("Créer l'extension", create, b.connected ? "" : "main"))),
     h("li", null, "Dans Firefox Developer Edition, ouvre ", h("code", null, "about:config"), " et passe ", h("code", null, "xpinstall.signatures.required"), " à ", h("code", null, "false"), "."),
-    h("li", null, "Glisse ", h("code", null, "potard-firefox.xpi"), " dans Firefox et accepte l'accès aux sites."),
-    h("li", null, h("div.inline", null, "Clique sur l'icône Potard dans Firefox et colle le jeton.", button("Copier le jeton", copy))),
+    h("li", null, "Glisse ", h("code", null, "angband-firefox.xpi"), " dans Firefox et accepte l'accès aux sites."),
+    h("li", null, h("div.inline", null, "Clique sur l'icône Angband dans Firefox et colle le jeton.", button("Copier le jeton", copy))),
   );
   return h(
     "div.single",
@@ -812,7 +812,7 @@ function browserView() {
     h(
       "section",
       null,
-      h("h1", null, b.connected ? "Firefox est relié" : "Relie Firefox à Potard"),
+      h("h1", null, b.connected ? "Firefox est relié" : "Relie Firefox à Angband"),
       h("p.hint", null, "Chaque site a son propre volume, qui se multiplie avec celui de Firefox dans Windows."),
       b.connected ? h("details.help", null, h("summary", null, "Réinstaller l'extension"), steps) : steps,
     ),
@@ -840,7 +840,7 @@ function settingsView() {
       "section",
       null,
       h("h1", null, "Réglages"),
-      check("Démarrer Potard avec Windows", state.autostart, (on) =>
+      check("Démarrer Angband avec Windows", state.autostart, (on) =>
         invoke("autostart", { on })
           .then((v) => {
             state.autostart = v;

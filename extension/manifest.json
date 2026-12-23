@@ -1,11 +1,11 @@
 {
   "manifest_version": 3,
-  "name": "Potard — volume par site",
+  "name": "Angband — volume par site",
   "version": "0.1.0",
-  "description": "Règle le volume de chaque site avec une PCPanel, via le logiciel Potard.",
+  "description": "Règle le volume de chaque site avec une PCPanel, via le logiciel Angband.",
   "browser_specific_settings": {
     "gecko": {
-      "id": "volume-par-site@potard.app",
+      "id": "volume-par-site@angband.app",
       "strict_min_version": "140.0",
       "data_collection_permissions": { "required": ["none"] }
     }
@@ -15,7 +15,7 @@
   "host_permissions": ["<all_urls>"],
   "content_security_policy": { "extension_pages": "script-src 'self'; object-src 'none'" },
   "background": { "scripts": ["sites.js", "background.js"] },
-  "action": { "default_popup": "popup.html", "default_title": "Potard", "default_icon": "icons/32.png" },
+  "action": { "default_popup": "popup.html", "default_title": "Angband", "default_icon": "icons/32.png" },
   "content_scripts": [
     {
       "matches": ["<all_urls>"],

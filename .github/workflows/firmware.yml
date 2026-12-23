@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          path: potard
+          path: angband
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -28,12 +28,12 @@ jobs:
           git config --global --add safe.directory '*'
           cd vial-qmk
           maps=keyboards/zsa/moonlander/keymaps
-          cp -r ../potard/firmware/moonlander/keymaps/potard "$maps/potard"
-          cp "$maps/vial/vial.json" "$maps/potard/vial.json"
-          make zsa/moonlander:potard
-          mv zsa_moonlander_potard.bin ../potard-moonlander.bin
+          cp -r ../angband/firmware/moonlander/keymaps/angband "$maps/angband"
+          cp "$maps/vial/vial.json" "$maps/angband/vial.json"
+          make zsa/moonlander:angband
+          mv zsa_moonlander_angband.bin ../angband-moonlander.bin
       - uses: actions/upload-artifact@v4
         with:
-          name: potard-moonlander
-          path: potard-moonlander.bin
+          name: angband-moonlander
+          path: angband-moonlander.bin
           if-no-files-found: error

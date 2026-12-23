@@ -1,11 +1,11 @@
 //! Chargement de la config au démarrage (ou import de l'officiel au premier lancement).
 
-use potard_core::config::store::{config_path, load, save};
-use potard_core::config::Config;
-use potard_core::govee_import::govee_control_dir;
-use potard_core::legacy::{import_legacy, legacy_save_path};
+use angband_core::config::store::{config_path, load, save};
+use angband_core::config::Config;
+use angband_core::govee_import::govee_control_dir;
+use angband_core::legacy::{import_legacy, legacy_save_path};
 
-use crate::govee_setup;
+use crate::{former_name, govee_setup, keyboard};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
@@ -30,6 +30,12 @@ pub struct Boot {
 }
 
 pub fn bootstrap() -> Boot {
+    former_name::close();
+    match former_name::adopt_config(&config_path()) {
+        Ok(true) => tracing::info!("config de Potard reprise"),
+        Ok(false) => {}
+        Err(e) => tracing::error!("reprise de la config de Potard : {e}"),
+    }
     let (mut config, first_run) = read_config();
     let mut govee_control_unused = false;
     let mut changed = false;
@@ -37,6 +43,11 @@ pub fn bootstrap() -> Boot {
         config.settings.browser.token = new_token();
         changed = true;
     }
+    if config.keyboard.modes.is_empty() {
+        config.keyboard.modes = keyboard::default_modes();
+        changed = true;
+    }
+    changed |= config.keyboard.repair();
     let dir = govee_control_dir();
     if !config.govee.imported && dir.is_dir() {
         govee_setup::backup_config();

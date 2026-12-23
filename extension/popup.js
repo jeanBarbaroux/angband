@@ -3,10 +3,10 @@
 const $ = (id) => document.getElementById(id);
 const ALL = { origins: ["<all_urls>"] };
 const TEXT = {
-  off: "Colle le jeton affiché par Potard.",
-  connecting: "Potard ne répond pas. Est-il lancé ?",
-  connected: "Relié à Potard.",
-  token: "Jeton refusé par Potard.",
+  off: "Colle le jeton affiché par Angband.",
+  connecting: "Angband ne répond pas. Est-il lancé ?",
+  connected: "Relié à Angband.",
+  token: "Jeton refusé par Angband.",
 };
 
 async function refresh() {

@@ -1,47 +1,47 @@
 # Clavier Moonlander : conception
 
-*23 décembre 2026. Direction validée par Jean : tout se règle dans Potard, sans Oryx.*
+*23 décembre 2026. Direction validée par Jean : tout se règle dans Angband, sans Oryx.*
 
 ## Pourquoi
 
-Potard devient le cœur domotique de l'appartement et du PC. Le Moonlander doit y entrer comme la PCPanel et les ampoules : se régler ici, déclencher le reste, et suivre la disposition en cours (bépo d'habitude, azerty et qwerty au besoin).
+Angband devient le cœur domotique de l'appartement et du PC. Le Moonlander doit y entrer comme la PCPanel et les ampoules : se régler ici, déclencher le reste, et suivre la disposition en cours (bépo d'habitude, azerty et qwerty au besoin).
 
 ## Buts
 
-- Régler dans Potard tout ce qu'offrait Oryx : touches, couches, appui long, double appui, combos, macros, couleurs, délais.
+- Régler dans Angband tout ce qu'offrait Oryx : touches, couches, appui long, double appui, combos, macros, couleurs, délais.
 - Changer de disposition Windows (bépo, azerty, qwerty) à la main ou selon l'appli au premier plan, avec la couche et la couleur qui vont avec.
-- Une touche du clavier peut lancer n'importe quelle action de Potard (scène, volume, OBS…).
+- Une touche du clavier peut lancer n'importe quelle action de Angband (scène, volume, OBS…).
 - Voir les lettres réellement produites par chaque touche dans la disposition choisie.
 
 ## Hors sujet
 
-- Lire ou afficher les touches frappées. Potard ne reçoit que la couche active et les touches « action Potard ».
-- Flasher depuis Potard. C'est fait une fois, avec l'outil de ZSA.
+- Lire ou afficher les touches frappées. Angband ne reçoit que la couche active et les touches « action Angband ».
+- Flasher depuis Angband. C'est fait une fois, avec l'outil de ZSA.
 
 ## Approches étudiées
 
 | | Pour | Contre |
 |---|---|---|
 | A. Garder Oryx pour éditer | rien à refaire | dépendance à un site ; refusé |
-| B1. Potard compile un firmware à chaque changement | aucune limite | chaîne de compilation sur le PC, un flash par changement |
+| B1. Angband compile un firmware à chaque changement | aucune limite | chaîne de compilation sur le PC, un flash par changement |
 | **B2. Un firmware flashé une fois, réglé à chaud** | changement immédiat, base existante | un premier flash |
 
-B2 est retenue. Vial (GPL) fournit déjà un firmware Moonlander réglable par USB. Potard y ajoute une petite couche : couleurs par couche, changement de couche, touches « action Potard ».
+B2 est retenue. Vial (GPL) fournit déjà un firmware Moonlander réglable par USB. Angband y ajoute une petite couche : couleurs par couche, changement de couche, touches « action Angband ».
 
 ## Morceaux
 
 | Morceau | Rôle |
 |---|---|
-| `firmware/moonlander/` | keymap Vial de Potard, compilé par GitHub (`firmware.yml`) |
-| `crates/potard-core/src/keyboard.rs` | modèle : profils, modes, règles |
-| `crates/potard-keyboard/` | protocole, synchronisation, thread USB |
-| `crates/potard-win/src/layout.rs` | dispositions Windows et lettres produites |
+| `firmware/moonlander/` | keymap Vial de Angband, compilé par GitHub (`firmware.yml`) |
+| `crates/angband-core/src/keyboard.rs` | modèle : profils, modes, règles |
+| `crates/angband-keyboard/` | protocole, synchronisation, thread USB |
+| `crates/angband-win/src/layout.rs` | dispositions Windows et lettres produites |
 | `app/ui/keyboard*.js`, `keys.js` | onglet Clavier |
 
 ## Règles
 
-- **Potard fait foi.** À la connexion, il lit le clavier et n'écrit que les différences. Sans profil enregistré, il reprend celui du clavier.
-- **Le clavier est autonome** : touches, macros et couleurs y sont stockées et marchent sans Potard.
+- **Angband fait foi.** À la connexion, il lit le clavier et n'écrit que les différences. Sans profil enregistré, il reprend celui du clavier.
+- **Le clavier est autonome** : touches, macros et couleurs y sont stockées et marchent sans Angband.
 - **Modes** : un nom, une disposition Windows, et au choix une couche et une couleur. Le premier est celui de départ. Changer de mode n'écrit rien dans la mémoire du clavier.
 - **Règles** : appli au premier plan vers mode. Quand plus aucune règle ne s'applique, le mode d'avant revient.
 - **Macros verrouillées** : le firmware exige de maintenir deux touches avant d'accepter une macro, pour qu'un logiciel malveillant ne puisse pas en glisser une. On garde cette protection.
@@ -54,7 +54,7 @@ Rapport de 32 octets, sur le canal de Vial. Demande `0x50`, réponse en écho ; 
 
 | Demande | Contenu |
 |---|---|
-| `50 00` | présentation : `50 00 version couches leds 'P' 'T' 'D'` |
+| `50 00` | présentation : `50 00 version couches leds 'A' 'N' 'G'` |
 | `50 01` | couche active |
 | `50 02 n` | aller à la couche n |
 | `50 03 couche début nombre` | lire des couleurs (TSV, 8 au plus) |

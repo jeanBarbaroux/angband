@@ -1,21 +1,24 @@
 //! Fenêtre de réglages : ouverture, événements et commandes appelées par l'interface.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::thread;
 
-use potard_core::config::{Config, ANALOG_COUNT};
-use potard_core::engine::EngineInput;
-use potard_core::govee::{GoveeAct, Look};
-use potard_core::govee_import::{convert_actions, govee_control_dir};
-use potard_core::legacy::{import_legacy, legacy_save_path};
-use potard_net::browser::BrowserStatus;
-use potard_win::audio::{self, Flow};
+use angband_core::config::{Config, ANALOG_COUNT};
+use angband_core::engine::EngineInput;
+use angband_core::govee::{GoveeAct, Look};
+use angband_core::govee_import::{convert_actions, govee_control_dir};
+use angband_core::legacy::{import_legacy, legacy_save_path};
+use angband_keyboard::Status as KeyboardStatus;
+use angband_net::browser::BrowserStatus;
+use angband_win::audio::{self, Flow};
+use angband_win::layout;
 use serde::Serialize;
 use tauri::ipc::Invoke;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, Wry};
 use tauri_plugin_autostart::ManagerExt;
 
-use crate::{extension, govee_setup, set_autostart, AppState};
+use crate::{extension, govee_setup, keyboard, set_autostart, AppState};
 
 const LABEL: &str = "settings";
 
@@ -30,7 +33,7 @@ pub fn open(app: &AppHandle) {
             return;
         }
         let built = WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::App("index.html".into()))
-            .title("Potard")
+            .title("Angband")
             .inner_size(1120.0, 780.0)
             .min_inner_size(860.0, 600.0)
             .build();
@@ -60,6 +63,11 @@ pub fn handler() -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
         import_official,
         import_govee,
         export_extension,
+        keyboard_mode,
+        keyboard_unlock,
+        key_layouts,
+        key_legends,
+        import_oryx,
     ]
 }
 
@@ -71,6 +79,8 @@ struct UiState {
     positions: [Option<u8>; ANALOG_COUNT],
     browser: BrowserStatus,
     obs_connected: bool,
+    keyboard: KeyboardStatus,
+    keyboard_mode: Option<String>,
     autostart: bool,
     has_official: bool,
     has_govee_control: bool,
@@ -86,10 +96,12 @@ fn get_state(app: AppHandle, state: State<AppState>) -> UiState {
         positions: s.positions,
         browser: state.services.browser.status(),
         obs_connected: state.services.obs.connected(),
+        keyboard: state.services.keyboard.status(),
+        keyboard_mode: s.keyboard_mode.clone(),
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
         has_official: legacy_save_path().exists(),
         has_govee_control: govee_control_dir().is_dir(),
-        version: potard_core::version(),
+        version: angband_core::version(),
     }
 }
 
@@ -203,6 +215,49 @@ fn import_govee(state: State<AppState>) -> Result<Vec<String>, String> {
 fn export_extension() -> Result<String, String> {
     let path = extension::export()?;
     let dir = path.parent().unwrap_or(Path::new(".")).to_string_lossy().into_owned();
-    potard_win::process::run(&dir).map_err(|e| e.to_string())?;
+    angband_win::process::run(&dir).map_err(|e| e.to_string())?;
     Ok(path.display().to_string())
+}
+
+#[tauri::command]
+fn keyboard_mode(state: State<AppState>, name: String) {
+    send(&state, EngineInput::KeyboardMode(name));
+}
+
+/// Attend que l'utilisateur maintienne les touches de déverrouillage, pour accepter ses macros.
+#[tauri::command]
+fn keyboard_unlock(state: State<AppState>) -> Result<(), String> {
+    state.services.keyboard.unlock().map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+struct UiLayout {
+    id: String,
+    name: String,
+    installed: bool,
+}
+
+#[tauri::command(async)]
+fn key_layouts() -> Vec<UiLayout> {
+    layout::list()
+        .into_iter()
+        .map(|l| UiLayout {
+            id: l.id,
+            name: l.name,
+            installed: l.installed,
+        })
+        .collect()
+}
+
+#[tauri::command(async)]
+fn key_legends(id: String) -> Result<BTreeMap<u16, [String; 4]>, String> {
+    layout::legends(&id).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn import_oryx(state: State<AppState>, link: String) -> Result<Vec<String>, String> {
+    let mut cfg = state.shared.lock().unwrap().config.clone();
+    let warnings = keyboard::import_oryx(&mut cfg, &link)?;
+    send(&state, EngineInput::ConfigReplaced(cfg));
+    Ok(warnings)
 }

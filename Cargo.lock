@@ -42,6 +42,94 @@ dependencies = [
 ]
 
 [[package]]
+name = "angband-app"
+version = "0.1.0"
+dependencies = [
+ "angband-core",
+ "angband-hid",
+ "angband-keyboard",
+ "angband-net",
+ "angband-win",
+ "crossbeam-channel",
+ "getrandom 0.3.4",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-autostart",
+ "tauri-plugin-dialog",
+ "tauri-plugin-single-instance",
+ "tempfile",
+ "tracing",
+ "tracing-appender",
+ "tracing-subscriber",
+ "winreg 0.55.0",
+ "zip",
+]
+
+[[package]]
+name = "angband-core"
+version = "0.1.0"
+dependencies = [
+ "angband-hid",
+ "crossbeam-channel",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "angband-hid"
+version = "0.1.0"
+dependencies = [
+ "crossbeam-channel",
+ "hidapi",
+ "tracing",
+]
+
+[[package]]
+name = "angband-keyboard"
+version = "0.1.0"
+dependencies = [
+ "angband-core",
+ "crossbeam-channel",
+ "hidapi",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "angband-net"
+version = "0.1.0"
+dependencies = [
+ "angband-core",
+ "base64 0.22.1",
+ "crossbeam-channel",
+ "if-addrs",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "socket2 0.5.10",
+ "tracing",
+ "tungstenite",
+]
+
+[[package]]
+name = "angband-win"
+version = "0.1.0"
+dependencies = [
+ "angband-core",
+ "angband-hid",
+ "tracing",
+ "windows 0.61.3",
+ "windows-core 0.61.2",
+]
+
+[[package]]
 name = "anyhow"
 version = "1.0.105"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2606,80 +2694,6 @@ dependencies = [
  "pin-project-lite",
  "rustix",
  "windows-sys 0.101.0",
-]
-
-[[package]]
-name = "potard-app"
-version = "0.1.0"
-dependencies = [
- "crossbeam-channel",
- "getrandom 0.3.4",
- "potard-core",
- "potard-hid",
- "potard-net",
- "potard-win",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-autostart",
- "tauri-plugin-dialog",
- "tauri-plugin-single-instance",
- "tempfile",
- "tracing",
- "tracing-appender",
- "tracing-subscriber",
- "winreg 0.55.0",
- "zip",
-]
-
-[[package]]
-name = "potard-core"
-version = "0.1.0"
-dependencies = [
- "crossbeam-channel",
- "potard-hid",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tracing",
-]
-
-[[package]]
-name = "potard-hid"
-version = "0.1.0"
-dependencies = [
- "crossbeam-channel",
- "hidapi",
- "tracing",
-]
-
-[[package]]
-name = "potard-net"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "crossbeam-channel",
- "if-addrs",
- "potard-core",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "socket2 0.5.10",
- "tracing",
- "tungstenite",
-]
-
-[[package]]
-name = "potard-win"
-version = "0.1.0"
-dependencies = [
- "potard-core",
- "potard-hid",
- "tracing",
- "windows 0.61.3",
- "windows-core 0.61.2",
 ]
 
 [[package]]

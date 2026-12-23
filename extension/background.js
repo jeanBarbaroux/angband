@@ -1,6 +1,6 @@
 "use strict";
 /* global siteOf, settingFor */
-// Relie Potard (WebSocket local) aux onglets.
+// Relie Angband (WebSocket local) aux onglets.
 
 const DEFAULTS = { port: 47811, token: "" };
 const RETRY_MS = 5000;
@@ -130,7 +130,7 @@ browser.tabs.onUpdated.addListener((tabId, change) => {
 browser.storage.onChanged.addListener((changes) => {
   if (changes.token || changes.port) reconnect();
 });
-// Relance la liaison si Firefox a arrêté cette page ou si Potard était fermé.
+// Relance la liaison si Firefox a arrêté cette page ou si Angband était fermé.
 browser.alarms.create("connect", { periodInMinutes: 1 });
 browser.alarms.onAlarm.addListener(connect);
 browser.runtime.onStartup.addListener(connect);

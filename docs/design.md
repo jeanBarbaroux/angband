@@ -1,4 +1,4 @@
-# Système visuel de Potard
+# Système visuel de Angband
 
 La fenêtre s'inspire des consoles de mixage de studio. Les valeurs sont les variables CSS en tête de `app/ui/style.css`.
 
