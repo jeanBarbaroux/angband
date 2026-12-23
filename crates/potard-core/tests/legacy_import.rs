@@ -105,8 +105,18 @@ fn tolerates_odd_entries() {
     assert!(p.buttons.iter().all(Option::is_none));
     assert_eq!(p.controls[8], ControlSettings::default());
     assert_eq!(p.lighting.logo, LogoLight::Static { color: Rgb::BLACK });
-    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
     assert!(warnings[0].message.contains("weird"));
+    assert!(warnings[1].message.contains("profile sans paramètres"));
+}
+
+#[test]
+fn unnamed_profiles_are_numbered() {
+    let json = r#"{"devices":{"S":{"displayName":"x","currentProfile":"","profiles":[
+        {},{"name":"profil 2"},{"name":""},{"name":"Salon"}]}}}"#;
+    let (cfg, _) = import_legacy(json).unwrap();
+    let names: Vec<_> = cfg.devices["S"].profiles.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["profil 1", "profil 2", "profil 3", "Salon"]);
 }
 
 fn one(entry: &str, as_dial: bool) -> (Option<AnalogAction>, Option<ButtonAction>) {

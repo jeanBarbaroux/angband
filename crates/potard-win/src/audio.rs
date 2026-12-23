@@ -214,6 +214,33 @@ pub fn list_devices() -> Vec<AudioDevice> {
     out
 }
 
+/// Exécutables qui ont une session audio en ce moment, triés, sans doublon.
+pub fn list_apps() -> Vec<String> {
+    let Ok(audio) = WinAudio::new() else { return vec![] };
+    let mut out = Vec::new();
+    for d in audio.devices(eRender) {
+        unsafe {
+            let Ok(mgr) = d.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else {
+                continue;
+            };
+            let Ok(list) = mgr.GetSessionEnumerator() else { continue };
+            for i in 0..list.GetCount().unwrap_or(0) {
+                let pid = list
+                    .GetSession(i)
+                    .and_then(|c| c.cast::<IAudioSessionControl2>())
+                    .and_then(|c| c.GetProcessId());
+                let exe = pid.ok().and_then(exe_of_pid);
+                if let Some(name) = exe.as_deref().and_then(|e| e.rsplit(['\\', '/']).next()) {
+                    out.push(name.to_owned());
+                }
+            }
+        }
+    }
+    out.sort_by_key(|n| n.to_lowercase());
+    out.dedup();
+    out
+}
+
 /// Prochain périphérique de la liste après le défaut actuel (ou le premier).
 pub fn next_in_cycle<'a>(ids: &'a [String], current: Option<&str>) -> Option<&'a str> {
     let pos = current.and_then(|c| ids.iter().position(|i| i.eq_ignore_ascii_case(c)));

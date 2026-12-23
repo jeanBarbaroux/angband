@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/potard-core", "crates/potard-hid", "crates/potard-win", "app"]
+members = ["crates/potard-core", "crates/potard-hid", "crates/potard-win", "crates/potard-net", "app"]
 
 [workspace.package]
 version = "0.1.0"
@@ -17,3 +17,4 @@ tempfile = "3"
 potard-core = { path = "crates/potard-core" }
 potard-hid = { path = "crates/potard-hid" }
 potard-win = { path = "crates/potard-win" }
+potard-net = { path = "crates/potard-net" }

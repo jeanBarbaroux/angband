@@ -6,24 +6,32 @@ use std::time::Instant;
 use crossbeam_channel::{Receiver, Sender};
 use potard_hid::{DeviceEvent, InputEvent};
 
-use crate::backend::{Backend, BackendError, BackendResult};
+use crate::backend::{Backend, BackendError, BackendResult, External};
 use crate::config::*;
 use crate::control::{analog_level, Debouncer};
+use crate::govee::{GoveeAct, Look, SeenLight};
 use crate::lighting_pro::encode_pro;
 
+/// Course minimale (sur 255, soit 2 %) avant qu'une commande prenne la main sur une ampoule.
+const TAKEOVER: u8 = 6;
+
 #[derive(Debug, Clone, PartialEq)]
+#[allow(clippy::large_enum_variant)] // une config entière circule rarement
 pub enum EngineInput {
     Device(DeviceEvent),
     SwitchProfile(String),
     ConfigReplaced(Config),
     UpdateSettings(Settings),
+    GoveeSeen(Vec<SeenLight>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[allow(clippy::large_enum_variant)] // une config entière circule rarement
 pub enum EngineOutput {
     ProfileChanged { serial: String, name: String },
     ConfigChanged(Config),
     Connection { serial: Option<String> },
+    Analog { index: u8, value: u8 },
 }
 
 pub struct Engine<B: Backend> {
@@ -32,7 +40,17 @@ pub struct Engine<B: Backend> {
     debouncer: Debouncer,
     active: Option<String>,
     positions: [Option<u8>; ANALOG_COUNT],
+    /// Position de repos de chaque commande ; `None` une fois qu'elle a pris la main (Govee).
+    rest: [Rest; ANALOG_COUNT],
     failing: HashSet<String>,
+}
+
+/// Règle « le premier mouvement prend la main » pour les ampoules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rest {
+    Unknown,
+    At(u8),
+    Taken,
 }
 
 impl<B: Backend> Engine<B> {
@@ -43,6 +61,7 @@ impl<B: Backend> Engine<B> {
             debouncer: Debouncer::new(),
             active: None,
             positions: [None; ANALOG_COUNT],
+            rest: [Rest::Unknown; ANALOG_COUNT],
             failing: HashSet::new(),
         }
     }
@@ -76,6 +95,7 @@ impl<B: Backend> Engine<B> {
                 }
                 self.active = Some(serial.clone());
                 self.positions = [None; ANALOG_COUNT];
+                self.release_control();
                 self.relight();
                 out.push(EngineOutput::Connection { serial: Some(serial) });
             }
@@ -83,7 +103,7 @@ impl<B: Backend> Engine<B> {
                 self.active = None;
                 out.push(EngineOutput::Connection { serial: None });
             }
-            EngineInput::Device(DeviceEvent::Input { input, .. }) => {
+            EngineInput::Device(DeviceEvent::Input { input, initial }) => {
                 if self.active.is_none() {
                     return out;
                 }
@@ -92,9 +112,13 @@ impl<B: Backend> Engine<B> {
                         let i = usize::from(index);
                         if i < ANALOG_COUNT {
                             self.positions[i] = Some(value);
+                            self.track_rest(i, value, initial);
                             self.apply_analog(i);
+                            out.push(EngineOutput::Analog { index, value });
                         }
                     }
+                    // Bouton maintenu pendant la (re)connexion : ce n'est pas un appui.
+                    InputEvent::Button { .. } if initial => {}
                     InputEvent::Button { index, pressed } => self.on_button(usize::from(index), pressed, now, &mut out),
                 }
             }
@@ -105,8 +129,19 @@ impl<B: Backend> Engine<B> {
             }
             EngineInput::ConfigReplaced(cfg) => {
                 self.config = cfg;
+                if let Some(dev) = self.active.as_ref().and_then(|s| self.config.devices.get_mut(s)) {
+                    dev.repair_current();
+                }
+                self.release_control();
+                self.failing.clear();
                 self.relight();
                 self.reapply_positions();
+                out.push(EngineOutput::ConfigChanged(self.config.clone()));
+            }
+            EngineInput::GoveeSeen(seen) => {
+                if self.config.govee.merge_seen(&seen) {
+                    out.push(EngineOutput::ConfigChanged(self.config.clone()));
+                }
             }
         }
         out
@@ -146,6 +181,20 @@ impl<B: Backend> Engine<B> {
         }
     }
 
+    /// Les commandes Govee devront à nouveau bouger avant d'agir.
+    fn release_control(&mut self) {
+        self.rest = self.positions.map(|p| p.map_or(Rest::Unknown, Rest::At));
+    }
+
+    fn track_rest(&mut self, i: usize, value: u8, initial: bool) {
+        self.rest[i] = match self.rest[i] {
+            Rest::At(from) if !initial && value.abs_diff(from) >= TAKEOVER => Rest::Taken,
+            Rest::Unknown => Rest::At(value),
+            Rest::At(_) if initial => Rest::At(value),
+            r => r,
+        };
+    }
+
     fn reapply_positions(&mut self) {
         for i in 0..ANALOG_COUNT {
             if self.positions[i].is_some() {
@@ -163,8 +212,25 @@ impl<B: Backend> Engine<B> {
             AnalogAction::AppVolume { apps, device } => self.backend.set_app_volume(apps, device.as_deref(), level),
             AnalogAction::FocusVolume => self.backend.set_focus_volume(level),
             AnalogAction::DeviceVolume { device } => self.backend.set_device_volume(device.as_deref(), level),
-            AnalogAction::ObsSourceVolume { .. } => Err(BackendError::NotSupportedYet("OBS")),
-            AnalogAction::Voicemeeter(_) => Err(BackendError::NotSupportedYet("Voicemeeter")),
+            AnalogAction::ObsSourceVolume { source } => self.backend.external(External::ObsVolume {
+                source: source.clone(),
+                level,
+            }),
+            AnalogAction::Voicemeeter(dial) => self.backend.external(External::VoicemeeterDial {
+                dial: dial.clone(),
+                level,
+            }),
+            AnalogAction::SiteVolume { site } => self.backend.external(External::SiteVolume {
+                site: site.clone(),
+                level,
+            }),
+            AnalogAction::GoveeBrightness { .. } if self.rest[i] != Rest::Taken => return,
+            AnalogAction::GoveeBrightness { target } => self
+                .config
+                .govee
+                .command(target, GoveeAct::Set(Look::from_level(level)))
+                .map_err(BackendError::TargetNotFound)
+                .and_then(|c| self.backend.external(External::Govee(c))),
         };
         self.report(format!("analog{i}"), result);
     }
@@ -190,10 +256,27 @@ impl<B: Backend> Engine<B> {
             ButtonAction::ToggleDefaultDevice { devices } => b.toggle_default_device(devices),
             ButtonAction::MuteApp { app, mode } => b.mute_app(app, *mode),
             ButtonAction::MuteDevice { device, mode } => b.mute_device(device.as_deref(), *mode),
-            ButtonAction::ObsSetScene { .. } | ButtonAction::ObsMuteSource { .. } => {
-                Err(BackendError::NotSupportedYet("OBS"))
+            ButtonAction::ObsSetScene { scene } => b.external(External::ObsScene { scene: scene.clone() }),
+            ButtonAction::ObsMuteSource { source, mode } => b.external(External::ObsMute {
+                source: source.clone(),
+                mode: *mode,
+            }),
+            ButtonAction::Voicemeeter(button) => b.external(External::VoicemeeterButton(button.clone())),
+            ButtonAction::SiteMute { site, mode } => b.external(External::SiteMute {
+                site: site.clone(),
+                mode: *mode,
+            }),
+            ButtonAction::Govee { target, op } => {
+                let before = self.config.govee.clone();
+                let planned = self.config.govee.plan(target, op);
+                if self.config.govee != before {
+                    // Position des cycles : mémorisée pour le prochain lancement.
+                    out.push(EngineOutput::ConfigChanged(self.config.clone()));
+                }
+                planned
+                    .map_err(BackendError::TargetNotFound)
+                    .and_then(|cmds| cmds.into_iter().try_for_each(|c| b.external(External::Govee(c))))
             }
-            ButtonAction::Voicemeeter(_) => Err(BackendError::NotSupportedYet("Voicemeeter")),
             ButtonAction::Profile { name } => {
                 self.switch_profile(name, out);
                 Ok(())
@@ -212,6 +295,9 @@ impl<B: Backend> Engine<B> {
             return;
         }
         dev.current_profile = name.to_owned();
+        // Les mêmes commandes ont d'autres actions : leurs erreurs doivent être journalisées à neuf.
+        self.failing.clear();
+        self.release_control();
         self.relight();
         self.reapply_positions();
         out.push(EngineOutput::ProfileChanged {
@@ -276,6 +362,7 @@ mod tests {
         Media(MediaKey),
         Run(String),
         Lighting(Vec<Packet>),
+        External(External),
     }
 
     #[derive(Clone, Default)]
@@ -336,6 +423,9 @@ mod tests {
         }
         fn end_program(&mut self, _: &EndTarget) -> BackendResult {
             Ok(())
+        }
+        fn external(&mut self, cmd: External) -> BackendResult {
+            self.push(Call::External(cmd))
         }
         fn send_lighting(&mut self, packets: Vec<Packet>) {
             let _ = self.push(Call::Lighting(packets));
@@ -548,6 +638,108 @@ mod tests {
             panic!("{out:?}")
         };
         assert_eq!(cfg.settings.official_autostart_backup.as_deref(), Some("cmd"));
+    }
+
+    /// Slider 5 → ampoule « bureau » dans les deux premiers profils.
+    fn govee_engine() -> (Engine<Fake>, Fake) {
+        let (mut e, fake) = engine();
+        let mut cfg = e.config().clone();
+        cfg.govee.lights.push(crate::govee::GoveeLight {
+            id: "A".into(),
+            name: "bureau".into(),
+            ..Default::default()
+        });
+        for p in &mut cfg.devices.get_mut(SERIAL).unwrap().profiles {
+            p.analog = Default::default();
+            p.analog[5] = Some(AnalogAction::GoveeBrightness {
+                target: "bureau".into(),
+            });
+            p.controls[5] = ControlSettings::default();
+        }
+        e.handle(EngineInput::ConfigReplaced(cfg), Instant::now());
+        fake.clear();
+        (e, fake)
+    }
+
+    fn initial(input: InputEvent) -> EngineInput {
+        dev(DeviceEvent::Input { input, initial: true })
+    }
+
+    fn look(l: Look) -> Call {
+        Call::External(External::Govee(crate::govee::GoveeCommand {
+            ids: vec!["A".into()],
+            act: GoveeAct::Set(l),
+        }))
+    }
+
+    #[test]
+    fn first_movement_takes_control_of_govee() {
+        let (mut e, fake) = govee_engine();
+        let now = Instant::now();
+        e.handle(initial(InputEvent::Analog { index: 5, value: 100 }), now);
+        e.handle(analog(5, 103), now);
+        assert_eq!(fake.calls(), vec![], "moins de 2 % : rien");
+        e.handle(analog(5, 128), now);
+        e.handle(analog(5, 127), now);
+        e.handle(analog(5, 0), now);
+        assert_eq!(
+            fake.calls(),
+            vec![
+                look(Look::from_level(128.0 / 255.0)),
+                look(Look::from_level(127.0 / 255.0)),
+                look(Look::from_level(0.0))
+            ]
+        );
+    }
+
+    #[test]
+    fn profile_switch_releases_govee_control() {
+        let (mut e, fake) = govee_engine();
+        let now = Instant::now();
+        e.handle(analog(5, 10), now);
+        e.handle(analog(5, 200), now);
+        fake.clear();
+        e.handle(EngineInput::SwitchProfile("Salon".into()), now);
+        e.handle(analog(5, 201), now);
+        assert!(!fake.calls().iter().any(|c| matches!(c, Call::External(_))));
+        e.handle(analog(5, 220), now);
+        assert!(fake.calls().iter().any(|c| matches!(c, Call::External(_))));
+    }
+
+    #[test]
+    fn button_held_during_connection_is_ignored() {
+        let (mut e, fake) = engine();
+        e.handle(
+            initial(InputEvent::Button {
+                index: 4,
+                pressed: true,
+            }),
+            Instant::now(),
+        );
+        assert_eq!(fake.calls(), vec![]);
+        e.handle(press(4), Instant::now());
+        assert_eq!(fake.calls(), vec![Call::Media(MediaKey::Next)]);
+    }
+
+    #[test]
+    fn error_log_is_cleared_on_profile_switch() {
+        let (mut e, fake) = engine();
+        *fake.fail_app.lock().unwrap() = 1;
+        e.handle(analog(6, 10), Instant::now());
+        assert!(e.failing.contains("analog6"));
+        e.positions = [None; ANALOG_COUNT];
+        e.handle(EngineInput::SwitchProfile("Salon".into()), Instant::now());
+        assert!(e.failing.is_empty());
+    }
+
+    #[test]
+    fn replaced_config_is_repaired_and_saved() {
+        let (mut e, _) = engine();
+        let mut cfg = e.config().clone();
+        cfg.devices.get_mut(SERIAL).unwrap().current_profile = "disparu".into();
+        let out = e.handle(EngineInput::ConfigReplaced(cfg), Instant::now());
+        assert_eq!(e.config().devices[SERIAL].current_profile, "profile1");
+        assert!(matches!(out.last(), Some(EngineOutput::ConfigChanged(_))));
     }
 
     #[test]

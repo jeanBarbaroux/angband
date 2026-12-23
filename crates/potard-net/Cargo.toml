@@ -1,0 +1,17 @@
+[package]
+name = "potard-net"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+potard-core.workspace = true
+crossbeam-channel.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+base64 = "0.22"
+if-addrs = "0.13"
+sha2 = "0.10"
+socket2 = "0.5"
+tungstenite = "0.26"

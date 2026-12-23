@@ -45,7 +45,13 @@ pub fn import_legacy(json: &str) -> Result<(Config, Vec<ImportWarning>), LegacyE
         let mut profiles: Vec<Profile> = dev
             .get("profiles")
             .and_then(Value::as_array)
-            .map(|ps| ps.iter().map(|p| import_profile(p, &mut warnings)).collect())
+            .map(|ps| {
+                let names = profile_names(ps);
+                ps.iter()
+                    .zip(names)
+                    .map(|(p, name)| import_profile(p, name, &mut warnings))
+                    .collect()
+            })
             .unwrap_or_default();
         if profiles.is_empty() {
             profiles.push(Profile::empty("profile1"));
@@ -94,8 +100,25 @@ fn field(d: &[Value], i: usize) -> Option<String> {
     str_of(d.get(i))
 }
 
-fn import_profile(p: &Value, warnings: &mut Vec<ImportWarning>) -> Profile {
-    let name = str_of(p.get("name")).unwrap_or_else(|| "profil".into());
+/// Noms des profils ; ceux qui n'en ont pas deviennent « profil 1 », « profil 2 »…, sans collision.
+fn profile_names(profiles: &[Value]) -> Vec<String> {
+    let given: Vec<Option<String>> = profiles.iter().map(|p| str_of(p.get("name"))).collect();
+    let mut n = 0;
+    given
+        .iter()
+        .map(|name| {
+            name.clone().unwrap_or_else(|| loop {
+                n += 1;
+                let candidate = format!("profil {n}");
+                if !given.iter().flatten().any(|g| *g == candidate) {
+                    break candidate;
+                }
+            })
+        })
+        .collect()
+}
+
+fn import_profile(p: &Value, name: String, warnings: &mut Vec<ImportWarning>) -> Profile {
     let mut profile = Profile::empty(name.clone());
 
     let mut warn = |control: String, message: String| {
@@ -108,7 +131,7 @@ fn import_profile(p: &Value, warnings: &mut Vec<ImportWarning>) -> Profile {
 
     for (i, entry) in entries(p.get("dialData")).take(ANALOG_COUNT).enumerate() {
         if let Some(d) = entry {
-            match dial(d) {
+            match dial(d).and_then(|a| not_empty(a, d)) {
                 Ok(a) => profile.analog[i] = a,
                 Err(m) => warn(format!("commande analogique {}", i + 1), m),
             }
@@ -116,7 +139,7 @@ fn import_profile(p: &Value, warnings: &mut Vec<ImportWarning>) -> Profile {
     }
     for (i, entry) in entries(p.get("buttonData")).take(BUTTON_COUNT).enumerate() {
         if let Some(d) = entry {
-            match button(d) {
+            match button(d).and_then(|b| not_empty(b, d)) {
                 Ok(b) => profile.buttons[i] = b,
                 Err(m) => warn(format!("bouton {}", i + 1), m),
             }
@@ -140,6 +163,14 @@ fn entries(v: Option<&Value>) -> impl Iterator<Item = Option<&[Value]>> {
             .map(Vec::as_slice)
             .filter(|a| a.first().is_some_and(|t| !t.is_null()))
     })
+}
+
+/// Une entrée d'un type connu mais sans paramètres mérite un avertissement.
+fn not_empty<T>(action: Option<T>, d: &[Value]) -> Result<Option<T>, String> {
+    match (action, field(d, 0)) {
+        (None, Some(kind)) => Err(format!("entrée {kind} sans paramètres, ignorée")),
+        (action, _) => Ok(action),
+    }
 }
 
 /// `Err(message)` si le type est inconnu ou l'entrée dangereusement incomplète ; `Ok(None)` si l'entrée est connue mais vide.

@@ -6,6 +6,7 @@ use potard_core::backend::{BackendError, BackendResult};
 use potard_core::config::EndTarget;
 use windows::core::{HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
@@ -13,7 +14,7 @@ use windows::Win32::System::Threading::{
     CreateProcessW, OpenProcess, TerminateProcess, CREATE_NO_WINDOW, PROCESS_INFORMATION, PROCESS_TERMINATE,
     STARTUPINFOW,
 };
-use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 use crate::focus::{foreground_pid, matches_exe};
@@ -40,20 +41,17 @@ pub fn classify_run(command: &str, exists: impl Fn(&Path) -> bool) -> RunKind {
 pub fn run(command: &str) -> BackendResult {
     match classify_run(command, Path::exists) {
         RunKind::Shell(target) => {
-            let r = unsafe {
-                ShellExecuteW(
-                    None,
-                    &HSTRING::from("open"),
-                    &HSTRING::from(target.as_str()),
-                    PCWSTR::null(),
-                    PCWSTR::null(),
-                    SW_SHOWNORMAL,
-                )
-            };
-            if r.0 as usize <= 32 {
-                return Err(BackendError::Os(format!("impossible d'ouvrir {target}")));
-            }
-            Ok(())
+            // Le moteur est en MTA ; le shell demande un thread STA. Sans attendre la fin : un
+            // dialogue de Windows ne doit pas figer la PCPanel.
+            std::thread::Builder::new()
+                .name("potard-shell".into())
+                .spawn(move || {
+                    if let Err(e) = shell_open(&target) {
+                        tracing::warn!("{e}");
+                    }
+                })
+                .map(|_| ())
+                .map_err(|e| BackendError::Os(e.to_string()))
         }
         RunKind::CommandLine(line) => {
             let mut wide: Vec<u16> = line.encode_utf16().chain([0]).collect();
@@ -81,6 +79,28 @@ pub fn run(command: &str) -> BackendResult {
             }
             Ok(())
         }
+    }
+}
+
+/// Ouvre un fichier, un dossier ou une URL. À appeler sur un thread dédié (COM y passe en STA).
+fn shell_open(target: &str) -> BackendResult {
+    let (verb, file) = (HSTRING::from("open"), HSTRING::from(target));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        // Le thread se termine juste après : l'ouverture doit être achevée au retour.
+        fMask: SEE_MASK_NOASYNC,
+        lpVerb: PCWSTR(verb.as_ptr()),
+        lpFile: PCWSTR(file.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    unsafe {
+        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let r = ShellExecuteExW(&mut info);
+        if com.is_ok() {
+            CoUninitialize();
+        }
+        r.map_err(|e| BackendError::Os(format!("impossible d'ouvrir {target} : {}", e.message())))
     }
 }
 

@@ -2,20 +2,35 @@
 
 use potard_hid::Packet;
 
-use crate::config::{EndTarget, MediaKey, MuteMode};
+use crate::config::{EndTarget, MediaKey, MuteMode, VoicemeeterButton, VoicemeeterDial};
+use crate::govee::GoveeCommand;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum BackendError {
     /// Cible absente (appli fermée, périphérique débranché) : normal, pas d'alerte répétée.
     #[error("cible introuvable : {0}")]
     TargetNotFound(String),
-    #[error("pas encore pris en charge : {0}")]
-    NotSupportedYet(&'static str),
+    /// Intégration désactivée dans les réglages.
+    #[error("{0} n'est pas activé dans les réglages")]
+    Disabled(&'static str),
     #[error("erreur système : {0}")]
     Os(String),
 }
 
 pub type BackendResult = Result<(), BackendError>;
+
+/// Commande destinée à une intégration (réseau ou logiciel tiers). Ne doit jamais bloquer le moteur.
+#[derive(Debug, Clone, PartialEq)]
+pub enum External {
+    Govee(GoveeCommand),
+    ObsVolume { source: String, level: f32 },
+    ObsScene { scene: String },
+    ObsMute { source: String, mode: MuteMode },
+    VoicemeeterDial { dial: VoicemeeterDial, level: f32 },
+    VoicemeeterButton(VoicemeeterButton),
+    SiteVolume { site: String, level: f32 },
+    SiteMute { site: String, mode: MuteMode },
+}
 
 pub trait Backend: Send {
     fn set_app_volume(&mut self, apps: &[String], device: Option<&str>, level: f32) -> BackendResult;
@@ -29,5 +44,6 @@ pub trait Backend: Send {
     fn keystroke(&mut self, keys: &str) -> BackendResult;
     fn run(&mut self, command: &str) -> BackendResult;
     fn end_program(&mut self, target: &EndTarget) -> BackendResult;
+    fn external(&mut self, cmd: External) -> BackendResult;
     fn send_lighting(&mut self, packets: Vec<Packet>);
 }

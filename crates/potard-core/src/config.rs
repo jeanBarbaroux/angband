@@ -7,6 +7,8 @@ use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::govee::{GoveeConfig, GoveeOp};
+
 pub const CONFIG_VERSION: u32 = 1;
 pub const ANALOG_COUNT: usize = 9;
 pub const BUTTON_COUNT: usize = 5;
@@ -21,6 +23,8 @@ pub struct Config {
     pub devices: BTreeMap<String, DeviceConfig>,
     #[serde(default)]
     pub settings: Settings,
+    #[serde(default)]
+    pub govee: GoveeConfig,
 }
 
 impl Default for Config {
@@ -29,6 +33,7 @@ impl Default for Config {
             version: CONFIG_VERSION,
             devices: BTreeMap::new(),
             settings: Settings::default(),
+            govee: GoveeConfig::default(),
         }
     }
 }
@@ -38,6 +43,7 @@ impl Default for Config {
 pub struct Settings {
     pub obs: ObsSettings,
     pub voicemeeter: VoicemeeterSettings,
+    pub browser: BrowserSettings,
     pub official_autostart_backup: Option<String>,
 }
 
@@ -73,6 +79,24 @@ impl Default for VoicemeeterSettings {
         Self {
             enabled: false,
             path: r"C:\Program Files (x86)\VB\Voicemeeter".into(),
+        }
+    }
+}
+
+/// Liaison avec l'extension Firefox (WebSocket sur 127.0.0.1).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BrowserSettings {
+    pub port: u16,
+    /// Jeton partagé, généré au premier lancement.
+    pub token: String,
+}
+
+impl Default for BrowserSettings {
+    fn default() -> Self {
+        Self {
+            port: 47811,
+            token: String::new(),
         }
     }
 }
@@ -175,6 +199,14 @@ pub enum AnalogAction {
         source: String,
     },
     Voicemeeter(VoicemeeterDial),
+    /// Luminosité d'une ampoule ou d'un groupe Govee (0 = éteint).
+    GoveeBrightness {
+        target: String,
+    },
+    /// Volume d'un site web, sous-domaines inclus.
+    SiteVolume {
+        site: String,
+    },
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -192,6 +224,8 @@ pub enum ButtonAction {
     ObsMuteSource { source: String, mode: MuteMode },
     Voicemeeter(VoicemeeterButton),
     Profile { name: String },
+    Govee { target: String, op: GoveeOp },
+    SiteMute { site: String, mode: MuteMode },
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,7 +260,8 @@ pub enum VmMode {
     Advanced,
 }
 
-/// Réglage Voicemeeter stocké tel quel ; exécuté au plan 5.
+/// Réglage Voicemeeter, au format de l'officiel :
+/// basique `[STRIP|BUS, index, type]`, avancé `[paramètre, mode]`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct VoicemeeterDial {

@@ -6,4 +6,5 @@ pub mod focus;
 pub mod input;
 mod policy_config;
 pub mod process;
+pub mod voicemeeter;
 pub use backend::WinBackend;
