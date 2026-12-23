@@ -31,8 +31,8 @@ pub fn open(app: &AppHandle) {
         }
         let built = WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::App("index.html".into()))
             .title("Potard")
-            .inner_size(1080.0, 760.0)
-            .min_inner_size(820.0, 560.0)
+            .inner_size(1120.0, 780.0)
+            .min_inner_size(860.0, 600.0)
             .build();
         if let Err(e) = built {
             tracing::error!("fenêtre de réglages : {e}");

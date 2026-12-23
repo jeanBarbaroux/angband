@@ -13,16 +13,6 @@ export function h(spec, props, ...children) {
   return el;
 }
 
-export function svg(tag, props, ...children) {
-  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
-  for (const [k, v] of Object.entries(props ?? {})) {
-    if (k.startsWith("on")) el[k] = v;
-    else el.setAttribute(k, v);
-  }
-  el.append(...children.filter(Boolean));
-  return el;
-}
-
 export const field = (label, ...control) => h("label.field", null, h("span", null, label), ...control);
 
 export const button = (text, onclick, cls = "") => {

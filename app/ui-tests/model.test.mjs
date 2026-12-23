@@ -86,3 +86,29 @@ test("dégradé selon la position", () => {
   assert.equal(m.shownColor(light, null), "#000000");
   assert.equal(m.shownColor({ mode: "static", color: "#123456" }, 9), "#123456");
 });
+
+test("la bande dit ce que fait chaque commande", () => {
+  assert.equal(m.describe(null), "");
+  assert.equal(m.describe({ type: "appVolume", apps: ["firefox.exe"], device: null }), "Firefox");
+  assert.equal(m.describe({ type: "siteVolume", site: "" }), "À compléter");
+  assert.equal(m.describe({ type: "govee", target: "*", op: { kind: "scenePrev" } }), "Scène −");
+  assert.equal(m.describe({ type: "deviceVolume", device: "x" }, () => "Casque"), "Casque");
+  assert.equal(m.describe({ type: "run", command: "C:\\Jeux\\jeu.exe" }), "jeu.exe");
+});
+
+test("chaque type d'action a une étiquette", () => {
+  for (const types of [m.ANALOG_TYPES, m.BUTTON_TYPES]) {
+    for (const type of Object.keys(types)) assert.ok(m.describe(m.makeAction(types, type)), type);
+  }
+  for (const [kind, op] of Object.entries(m.GOVEE_OPS)) {
+    assert.ok(m.describe({ type: "govee", target: "*", op: { kind, ...op.make() } }), kind);
+  }
+});
+
+test("couleurs de la façade et des ampoules", () => {
+  const l = m.emptyProfile("x").lighting;
+  assert.equal(m.faceColor({ ...l, mode: "allColor", allColor: "#010203" }, l.logo, 0, 0), "#010203");
+  assert.equal(m.faceColor({ ...l, mode: "allBreath" }, l.logo, 0, 0), "#ff0000");
+  assert.equal(m.lookColor({ on: false }), null);
+  assert.equal(m.lookColor({ kelvin: 9000 }), "#cde0ff");
+});

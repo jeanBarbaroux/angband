@@ -255,3 +255,90 @@ export function shownColor(light, value) {
   const mix = [0, 1, 2].map((i) => Math.round(part(light.from, i) + t * (part(light.to, i) - part(light.from, i))));
   return "#" + mix.map((n) => n.toString(16).padStart(2, "0")).join("");
 }
+
+// --- Étiquettes et couleurs de la façade ------------------------------------
+
+const appName = (exe) => {
+  const name = exe.replace(/\.exe$/i, "");
+  return name.charAt(0).toUpperCase() + name.slice(1);
+};
+const MEDIA = { playPause: "Lecture", prev: "Précédent", next: "Suivant", stop: "Stop", mute: "Muet" };
+const cut = (mode, what) => `${mode === "unmute" ? "Rétablir" : "Couper"} ${what}`;
+const lamps = (target) => (target === ALL_LIGHTS ? "Ampoules" : target);
+
+const GOVEE_LABEL = {
+  toggle: (a) => lamps(a.target),
+  on: (a) => `Allumer ${lamps(a.target)}`,
+  off: (a) => `Éteindre ${lamps(a.target)}`,
+  brightness: (a) => `${lamps(a.target)} ${a.op.delta < 0 ? "−" : "+"}${Math.abs(a.op.delta)}`,
+  color: (a) => `Couleur ${lamps(a.target)}`,
+  temperature: (a) => `${a.op.kelvin} K`,
+  preset: (a) => a.op.name || "Preset",
+  presetCycle: () => "Preset suivant",
+  scene: (a) => `Scène ${a.op.name}`,
+  sceneNext: () => "Scène +",
+  scenePrev: () => "Scène −",
+};
+
+const LABEL = {
+  appVolume: (a) => a.apps.map(appName).join(", "),
+  focusVolume: () => "Premier plan",
+  deviceVolume: (a, device) => (a.device ? device(a.device) : "Volume général"),
+  siteVolume: (a) => a.site,
+  goveeBrightness: (a) => lamps(a.target),
+  obsSourceVolume: (a) => a.source,
+  voicemeeter: (a) => (a.mode === "advanced" ? a.raw[0] : `${a.raw[2]} ${Number(a.raw[1]) + 1}`),
+  media: (a) => MEDIA[a.key],
+  profile: (a) => a.name,
+  govee: (a) => GOVEE_LABEL[a.op.kind](a),
+  siteMute: (a) => cut(a.mode, a.site),
+  muteApp: (a) => cut(a.mode, appName(a.app)),
+  muteDevice: (a, device) => cut(a.mode, a.device ? device(a.device) : "le son"),
+  setDefaultDevice: (a, device) => device(a.device),
+  toggleDefaultDevice: () => "Changer de sortie",
+  run: (a) => a.command.replace(/^https?:\/\/(www\.)?/, "").replace(/^.*[\\/](?=[^\\/]+$)/, ""),
+  keystroke: (a) => a.keys,
+  endProgram: (a) => `Fermer ${a.target.kind === "named" ? appName(a.target.name) : "l'appli"}`,
+  obsSetScene: (a) => a.scene,
+  obsMuteSource: (a) => cut(a.mode, a.source),
+};
+
+/** Texte court pour la bande ; « À compléter » si l'action n'a pas encore sa cible. */
+export function describe(action, deviceName = () => "Périphérique") {
+  if (!action) return "";
+  return LABEL[action.type](action, deviceName).trim() || "À compléter";
+}
+
+const hueColor = (hue) => {
+  const f = (n) => {
+    const k = (n + (hue / 255) * 12) % 12;
+    return Math.round(255 * (0.5 - 0.5 * Math.max(-1, Math.min(k - 3, 9 - k, 1))));
+  };
+  return "#" + [f(0), f(8), f(4)].map((n) => n.toString(16).padStart(2, "0")).join("");
+};
+
+/** Couleur d'une zone de la façade, effets globaux compris. `order` : rang de 0 à 1. */
+export function faceColor(lighting, light, value, order) {
+  switch (lighting.mode) {
+    case "allColor":
+      return lighting.allColor;
+    case "allRainbow":
+      return hueColor(order * 255);
+    case "allWave":
+      return hueColor(lighting.wave.hue);
+    case "allBreath":
+      return hueColor(lighting.breath.hue);
+  }
+  if (light.mode === "rainbow") return hueColor(order * 255);
+  if (light.mode === "breath") return hueColor(light.hue);
+  return shownColor(light, value);
+}
+
+/** Couleur d'aperçu d'un état d'ampoule ; `null` si elle est éteinte. */
+export function lookColor(look) {
+  if (look.on === false) return null;
+  if (look.color) return look.color;
+  const [warm, cool] = [[255, 170, 90], [205, 224, 255]];
+  const t = look.kelvin ? Math.min(1, Math.max(0, (look.kelvin - 2000) / 7000)) : 0.35;
+  return "#" + warm.map((w, i) => Math.round(w + t * (cool[i] - w)).toString(16).padStart(2, "0")).join("");
+}

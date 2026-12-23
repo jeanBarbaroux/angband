@@ -1,10 +1,10 @@
-import { button, check, color, confirmButton, field, h, number, range, select, svg, text } from "./dom.js";
+import { button, check, color, confirmButton, field, h, number, range, select, text } from "./dom.js";
 import * as m from "./model.js";
 
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 
-const TABS = { controls: "Commandes", govee: "Govee", browser: "Navigateur", settings: "Réglages" };
+const TABS = { controls: "Commandes", govee: "Ampoules", browser: "Navigateur", settings: "Réglages" };
 const MUTE = [["toggle", "Couper ou rétablir"], ["mute", "Couper"], ["unmute", "Rétablir"]];
 
 let state = null;
@@ -13,6 +13,8 @@ let tab = "controls";
 /** Commande choisie sur le schéma : 0–8, ou "logo". */
 let selected = 5;
 let renaming = false;
+/** Élément ouvert dans l'onglet Ampoules : liste et nom (ou identifiant). */
+let opened = { list: "lights", key: null };
 
 // --- État et enregistrement --------------------------------------------------
 
@@ -39,8 +41,8 @@ function edit(change, redraw = false) {
   change();
   clearTimeout(pending);
   pending = setTimeout(flush, 150);
-  drawDevice();
   if (redraw) draw();
+  else drawFace();
 }
 
 let toastTimer = null;
@@ -56,7 +58,28 @@ function report(done, warnings) {
   toast(warnings.length ? `${done} À vérifier : ${warnings.join(" ; ")}` : done);
 }
 
-// --- En-tête -----------------------------------------------------------------
+// --- En-tête et profils --------------------------------------------------------
+
+function header() {
+  return [
+    h(
+      "nav",
+      null,
+      ...Object.entries(TABS).map(([id, label]) => {
+        const b = button(label, () => {
+          tab = id;
+          if (id === "controls") loadAudio();
+          draw();
+        });
+        if (id === tab) b.setAttribute("aria-current", "page");
+        return b;
+      }),
+    ),
+    linkState(state.connected, "PCPanel connectée", "PCPanel débranchée"),
+  ];
+}
+
+const linkState = (on, yes, no) => h("p.link", null, h(on ? "span.lamp.on" : "span.lamp"), on ? yes : no);
 
 async function switchProfile(name) {
   await flush();
@@ -64,152 +87,133 @@ async function switchProfile(name) {
   else edit(() => (device().currentProfile = name), true);
 }
 
-function header() {
-  const tabs = h(
-    "nav",
-    null,
-    ...Object.entries(TABS).map(([id, label]) => {
-      const b = button(label, () => {
-        tab = id;
-        if (id === "controls") loadAudio();
-        draw();
-      });
-      if (id === tab) b.setAttribute("aria-current", "page");
-      return b;
-    }),
-  );
-  const d = device();
-  if (!d) return [tabs];
-  const current = profile().name;
-  let picker;
-  if (renaming) {
-    picker = text(current, (v) => {
-      renaming = false;
-      if (v === current) draw();
-      else edit(() => m.renameProfile(d, current, v) || toast("Ce nom est vide ou déjà pris."), true);
-    }, { "aria-label": "Nom du profil" });
-    picker.onblur = () => {
-      renaming = false;
-      setTimeout(draw);
-    };
-  } else {
-    picker = select(current, d.profiles.map((p) => [p.name, p.name]), switchProfile);
-    picker.setAttribute("aria-label", "Profil");
-  }
-  const goTo = (make) => edit(() => (device().currentProfile = make() ?? current), true);
-  return [
-    tabs,
-    h(
-      "div.profiles",
-      null,
-      h("span", { className: state.connected ? "dot on" : "dot" }),
-      h("span.muted", null, state.connected ? "PCPanel connectée" : "PCPanel non connectée"),
-      picker,
-      button("Renommer", () => {
-        renaming = true;
-        draw();
-        document.querySelector(".profiles input")?.select();
-      }),
-      button("Dupliquer", () => goTo(() => m.duplicateProfile(device(), current))),
-      button("Nouveau", () => goTo(() => m.addProfile(device()))),
-      d.profiles.length > 1 && confirmButton("Supprimer", () => edit(() => m.deleteProfile(device(), current), true)),
-    ),
-  ];
+function pressed(b, on) {
+  b.setAttribute("aria-pressed", on);
+  return b;
 }
 
-// --- Schéma de la PCPanel ----------------------------------------------------
-
-const KNOB_AT = [[90, 70], [270, 70], [70, 170], [180, 170], [290, 170]];
-const SLIDER_X = [54, 138, 222, 306];
-const TRACK = { top: 262, height: 170 };
-
-function pick(what) {
-  selected = what;
+function startRename() {
+  renaming = true;
   draw();
+  document.querySelector(".profiles input")?.select();
 }
 
-/** Zone cliquable, aussi utilisable au clavier. */
-function target(what, label, ...shapes) {
-  return svg(
-    "g",
-    {
-      class: selected === what ? "part selected" : "part",
-      tabindex: 0,
-      role: "button",
-      "aria-label": label,
-      "aria-pressed": selected === what,
-      onclick: () => pick(what),
+function profilesBar() {
+  const d = device();
+  const current = profile().name;
+  const stop = () => {
+    renaming = false;
+    setTimeout(draw);
+  };
+  const tabs = d.profiles.map((p) => {
+    if (p.name !== current) return pressed(button(p.name, () => switchProfile(p.name)), false);
+    if (!renaming) {
+      const b = pressed(button(p.name, () => {}), true);
+      b.ondblclick = startRename;
+      return b;
+    }
+    return text(current, (v) => {
+      if (v !== current) edit(() => m.renameProfile(device(), current, v) || toast("Ce nom est vide ou déjà pris."));
+    }, {
+      "aria-label": "Nom du profil",
+      onblur: stop,
       onkeydown: (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          pick(what);
-          document.querySelector(".part.selected")?.focus();
+        if (e.key === "Enter") e.target.blur();
+        if (e.key === "Escape") {
+          e.target.value = current;
+          e.target.blur();
         }
       },
-    },
-    ...shapes,
-  );
-}
-
-const word = (x, y, value, cls) => {
-  const t = svg("text", { x, y, class: cls, "text-anchor": "middle" });
-  t.textContent = value;
-  return t;
-};
-
-function deviceSvg() {
-  const l = profile().lighting;
-  const pos = (i) => state.positions[i];
-  const parts = KNOB_AT.map(([x, y], i) => {
-    const angle = ((-135 + ((pos(i) ?? 0) / 255) * 270) * Math.PI) / 180;
-    return target(
-      i,
-      m.controlName(i),
-      svg("circle", { cx: x, cy: y, r: 38, class: "halo", style: `fill:${m.shownColor(l.knobs[i], pos(i))}` }),
-      svg("circle", { cx: x, cy: y, r: 30, class: "cap" }),
-      svg("line", {
-        x1: x + 12 * Math.sin(angle),
-        y1: y - 12 * Math.cos(angle),
-        x2: x + 25 * Math.sin(angle),
-        y2: y - 25 * Math.cos(angle),
-        class: "mark",
-      }),
-      word(x, y + 5, i + 1, "num"),
-    );
+    });
   });
-  SLIDER_X.forEach((x, s) => {
-    const i = m.KNOBS + s;
-    const y = TRACK.top + TRACK.height * (1 - (pos(i) ?? 0) / 255);
-    parts.push(
-      target(
-        i,
-        m.controlName(i),
-        svg("rect", { x: x - 30, y: 228, width: 60, height: 226, class: "hit" }),
-        svg("rect", { x: x - 20, y: 234, width: 40, height: 8, rx: 2, class: "halo", style: `fill:${l.sliderLabels[s]}` }),
-        svg("rect", { x: x - 5, y: TRACK.top, width: 10, height: TRACK.height, rx: 5, class: "halo", style: `fill:${m.shownColor(l.sliders[s], pos(i))}` }),
-        svg("rect", { x: x - 19, y: y - 9, width: 38, height: 18, rx: 4, class: "cap" }),
+  const goTo = (make) => edit(() => (device().currentProfile = make() ?? current), true);
+  return h(
+    "div.profiles",
+    null,
+    ...tabs,
+    h(
+      "details.menu",
+      null,
+      h("summary", null, "Profil"),
+      h(
+        "div",
+        null,
+        button("Nouveau", () => goTo(() => m.addProfile(device()))),
+        button("Dupliquer", () => goTo(() => m.duplicateProfile(device(), current))),
+        button("Renommer", startRename),
+        d.profiles.length > 1 && confirmButton("Supprimer", () => edit(() => m.deleteProfile(device(), current), true)),
       ),
-    );
-  });
-  const logo = l.logo.mode === "static" ? l.logo.color : "#8a8a8a";
-  parts.push(
-    target("logo", "Logo et éclairage global", svg("rect", { x: 152, y: 52, width: 56, height: 36, rx: 8, class: "halo", style: `fill:${logo}` }), word(180, 75, "Logo", "logo")),
-  );
-  return svg(
-    "svg",
-    { viewBox: "0 0 360 480", id: "panel", role: "group", "aria-label": "PCPanel Pro" },
-    svg("rect", { x: 4, y: 4, width: 352, height: 472, rx: 22, class: "body" }),
-    ...parts,
+    ),
   );
 }
 
-function drawDevice() {
-  const old = document.getElementById("panel");
-  if (old && profile()) {
-    const focused = old.contains(document.activeElement);
-    old.replaceWith(deviceSvg());
-    if (focused) document.querySelector(".part.selected")?.focus();
+document.addEventListener("click", (e) => {
+  for (const menu of document.querySelectorAll(".menu[open]")) if (!menu.contains(e.target)) menu.open = false;
+});
+
+// --- Façade de la PCPanel ----------------------------------------------------
+
+const deviceName = (id) => audio.devices.find((d) => d.id === id)?.name ?? "Périphérique absent";
+
+function tape(i) {
+  const turn = m.describe(profile().analog[i], deviceName);
+  const press = i < m.KNOBS ? m.describe(profile().buttons[i], deviceName) : "";
+  if (!turn && !press) return h("span.tape.blank");
+  return h("span.tape", null, turn && h("span", null, turn), press && h("small", null, `clic : ${press}`));
+}
+
+/** Position et couleurs, sans reconstruire la commande. */
+function paint(el, i) {
+  const l = profile().lighting;
+  const value = state.positions[i];
+  const slider = i - m.KNOBS;
+  el.style.setProperty("--at", (value ?? 0) / 255);
+  if (slider < 0) {
+    el.style.setProperty("--led", m.faceColor(l, l.knobs[i], value, i / 9));
+  } else {
+    el.style.setProperty("--led", m.faceColor(l, { mode: "static", color: l.sliderLabels[slider] }, value, i / 9));
+    el.style.setProperty("--led2", m.faceColor(l, l.sliders[slider], value, i / 9));
   }
+}
+
+function part(what, label, cls, ...children) {
+  const b = h(`button.ctl${cls}`, { type: "button", "aria-label": label, onclick: () => {
+    selected = what;
+    draw();
+    document.querySelector('.ctl[aria-pressed="true"]')?.focus();
+  } }, ...children);
+  b.dataset.part = what;
+  return pressed(b, selected === what);
+}
+
+function control(i) {
+  const shape =
+    i < m.KNOBS ? [h("span.ring", null, h("i"))] : [h("span.mark"), h("span.slot", null, h("i"))];
+  const strip = tape(i);
+  const el = part(i, `${m.controlName(i)}, ${strip.textContent || "aucune action"}`, "", ...shape, strip);
+  paint(el, i);
+  return el;
+}
+
+function face() {
+  const l = profile().lighting;
+  const logo = part("logo", "Logo et éclairage général", ".brand", h("b", null, "PCPanel"));
+  logo.style.setProperty("--led", m.faceColor(l, l.logo, 0, 0.5));
+  return h(
+    "div.face",
+    { id: "face" },
+    h("div.bank.top", null, control(0), logo, control(1)),
+    h("div.bank.mid", null, control(2), control(3), control(4)),
+    h("div.bank.faders", null, control(5), control(6), control(7), control(8)),
+  );
+}
+
+function drawFace() {
+  const old = document.getElementById("face");
+  if (!old || !profile()) return;
+  const focused = old.contains(document.activeElement);
+  old.replaceWith(face());
+  if (focused) document.querySelector('.ctl[aria-pressed="true"]')?.focus();
 }
 
 // --- Éditeurs d'actions ------------------------------------------------------
@@ -287,7 +291,7 @@ const FIELDS = {
   appVolume: (a, set, get) => [
     ...[...a.apps, ""].slice(0, Math.max(2, a.apps.length + 1)).map((app, i) =>
       field(
-        i === 0 ? "Application" : "Autre application",
+        i === 0 ? "Application" : "Et aussi",
         suggest(app, audio.apps, (v) =>
           edit(() => {
             const apps = [...get().apps];
@@ -303,7 +307,7 @@ const FIELDS = {
   siteVolume: (a, set) => [field("Site", suggest(a.site, state.browser.playing, set("site"), sitePlaceholder))],
   goveeBrightness: (a, set) => [
     field("Ampoule ou groupe", lightPicker(a.target, set("target"))),
-    h("p.hint", null, "Tout en bas éteint. Rien n'est envoyé tant que la commande n'a pas bougé."),
+    h("p.hint.under", null, "Tout en bas éteint. Rien n'est envoyé tant que la commande n'a pas bougé."),
   ],
   obsSourceVolume: (a, set) => [field("Source audio", text(a.source, set("source")))],
   media: (a, set) => [
@@ -324,18 +328,16 @@ const FIELDS = {
   ],
   setDefaultDevice: (a, set) => [field("Périphérique", select(a.device, deviceOptions(false), set("device")))],
   toggleDefaultDevice: (a, set, get) => [
-    h(
-      "fieldset",
-      null,
-      h("legend", null, "Périphériques"),
-      ...audio.devices.map((d) =>
+    field(
+      "Périphériques",
+      h("span.group", null, ...audio.devices.map((d) =>
         check(`${d.name}${d.input ? " (entrée)" : ""}`, a.devices.includes(d.id), (on) =>
           edit(() => {
             const rest = get().devices.filter((x) => x !== d.id);
             get().devices = on ? [...rest, d.id] : rest;
           }),
         ),
-      ),
+      )),
     ),
   ],
   run: (a, set) => [field("Programme, fichier ou adresse", text(a.command, set("command"), { placeholder: "https://…" }))],
@@ -370,7 +372,7 @@ const FIELDS = {
         ),
       ),
       m.opHasTarget(op.kind) && field("Ampoule ou groupe", lightPicker(a.target, set("target"))),
-      op.kind === "brightness" && field("Écart (−100 à 100)", number(op.delta, -100, 100, setOp("delta"))),
+      op.kind === "brightness" && field("Écart en %", number(op.delta, -100, 100, setOp("delta"))),
       op.kind === "color" && field("Couleur", color(op.color, setOp("color"))),
       op.kind === "temperature" && field("Kelvins", range(op.kelvin, 2000, 9000, setOp("kelvin"))),
       op.kind === "preset" && field("Preset", select(matching(op.name, names(govee().presets)), names(govee().presets), setOp("name"))),
@@ -390,7 +392,7 @@ function actionEditor(title, list, i, types) {
     h("h2", null, title),
     field(
       "Action",
-      select(a?.type ?? null, [[null, "Aucune"], ...Object.entries(types).map(([k, t]) => [k, t.label])], (type) =>
+      select(a?.type ?? null, [[null, "Aucune action"], ...Object.entries(types).map(([k, t]) => [k, t.label])], (type) =>
         edit(() => (profile()[list][i] = m.makeAction(types, type)), true),
       ),
     ),
@@ -406,15 +408,17 @@ function curveEditor(i) {
   return h(
     "section",
     null,
-    h("h2", null, "Course"),
-    h(
-      "div.row",
-      null,
-      field("Minimum (%)", number(c.minTrim, 0, 100, (v) => edit(() => (get().minTrim = v)))),
-      field("Maximum (%)", number(c.maxTrim, 0, 100, (v) => edit(() => (get().maxTrim = v)))),
-      i < m.KNOBS && field("Anti-rebond (ms)", number(c.buttonDebounceMs, 0, 200, (v) => edit(() => (get().buttonDebounceMs = v)))),
+    h("h2", null, "Réponse"),
+    field(
+      "Course",
+      h("span.inline", null, "de", number(c.minTrim, 0, 100, (v) => edit(() => (get().minTrim = v))), "à", number(c.maxTrim, 0, 100, (v) => edit(() => (get().maxTrim = v))), "%"),
     ),
-    check("Courbe logarithmique (plus fine dans le bas)", c.logarithmic, (v) => edit(() => (get().logarithmic = v))),
+    field(
+      "Courbe",
+      select(c.logarithmic, [[false, "Régulière"], [true, "Plus fine dans le bas"]], (v) => edit(() => (get().logarithmic = v))),
+    ),
+    i < m.KNOBS &&
+      field("Anti-rebond", h("span.inline", null, number(c.buttonDebounceMs, 0, 200, (v) => edit(() => (get().buttonDebounceMs = v))), "ms")),
   );
 }
 
@@ -423,19 +427,14 @@ function lightEditor(get, put) {
   const gradient = l.mode === "volumeGradient";
   return [
     field(
-      "Mode",
-      select(l.mode, [["static", "Couleur fixe"], ["volumeGradient", "Selon la position"]], (mode) =>
+      "Couleur",
+      select(l.mode, [["static", "Fixe"], ["volumeGradient", "Selon la position"]], (mode) =>
         edit(() => put(mode === "static" ? { mode, color: l.to } : { mode, from: "#000000", to: l.color }), true),
       ),
     ),
-    !gradient && field("Couleur", color(l.color, (v) => edit(() => (get().color = v)))),
-    gradient &&
-      h(
-        "div.row",
-        null,
-        field("En bas", color(l.from, (v) => edit(() => (get().from = v)))),
-        field("En haut", color(l.to, (v) => edit(() => (get().to = v)))),
-      ),
+    gradient
+      ? field("Du bas au haut", h("span.inline", null, color(l.from, (v) => edit(() => (get().from = v))), color(l.to, (v) => edit(() => (get().to = v)))))
+      : field("", color(l.color, (v) => edit(() => (get().color = v)))),
   ];
 }
 
@@ -447,18 +446,20 @@ function controlLight(i) {
   return h(
     "section",
     null,
-    h("h2", null, "Éclairage"),
-    l().mode !== "custom" && h("p.hint", null, "Un effet global est actif : ces couleurs sont masquées. Clique sur le logo pour le changer."),
+    h("h2", null, "Lumière"),
+    l().mode !== "custom" && h("p.hint", null, "Un effet global est actif : ces couleurs sont masquées. Clique sur le logo de la façade pour le changer."),
     ...lightEditor(() => l()[list][at], (v) => (l()[list][at] = v)),
-    s >= 0 && field("Étiquette", color(l().sliderLabels[s], (v) => edit(() => (l().sliderLabels[s] = v)))),
+    s >= 0 && field("Trait du haut", color(l().sliderLabels[s], (v) => edit(() => (l().sliderLabels[s] = v)))),
   );
 }
+
+const checkRow = (label, value, onpick) => h("div.under", null, check(label, value, onpick));
 
 function effectFields(get, keys) {
   const LABELS = { hue: "Teinte", brightness: "Luminosité", speed: "Vitesse", phaseShift: "Décalage", reverse: "Sens inverse", vertical: "Vertical", bounce: "Aller-retour" };
   return keys.map((k) =>
     typeof get()[k] === "boolean"
-      ? check(LABELS[k], get()[k], (v) => edit(() => (get()[k] = v)))
+      ? checkRow(LABELS[k], get()[k], (v) => edit(() => (get()[k] = v)))
       : field(LABELS[k], range(get()[k], 0, 255, (v) => edit(() => (get()[k] = v)))),
   );
 }
@@ -480,15 +481,16 @@ function globalLight() {
   };
   const effect = effects[l().mode];
   return [
+    h("h1", null, "Lumière"),
     h(
       "section",
       null,
-      h("h2", null, "Éclairage de la PCPanel"),
+      h("h2", null, "Toute la PCPanel"),
       field(
         "Effet",
         select(
           l().mode,
-          [["custom", "Réglé commande par commande"], ["allColor", "Une seule couleur"], ["allRainbow", "Arc-en-ciel"], ["allWave", "Vague"], ["allBreath", "Respiration"]],
+          [["custom", "Chaque commande la sienne"], ["allColor", "Une seule couleur"], ["allRainbow", "Arc-en-ciel"], ["allWave", "Vague"], ["allBreath", "Respiration"]],
           (v) => edit(() => (l().mode = v), true),
         ),
       ),
@@ -507,209 +509,285 @@ function globalLight() {
   ];
 }
 
+const split = (kind, left, right) =>
+  h(`div.split.${kind}`, null, h("div.left", null, ...left.filter(Boolean)), h("div.right", null, ...right.filter(Boolean)));
+
 function controlsView() {
   if (!device()) {
-    return [h("p.empty", null, "Branche la PCPanel Pro : son premier profil sera créé automatiquement.")];
+    return h(
+      "div.single",
+      null,
+      h("div.empty", null, h("h1", null, "Branche ta PCPanel Pro"), h("p.soft", null, "Potard la reconnaît tout seul et crée un premier profil.")),
+    );
   }
-  const side =
+  const right =
     selected === "logo"
       ? globalLight()
       : [
           h("h1", null, m.controlName(selected)),
-          actionEditor(selected < m.KNOBS ? "Rotation" : "Mouvement", "analog", selected, m.ANALOG_TYPES),
-          selected < m.KNOBS && actionEditor("Appui", "buttons", selected, m.BUTTON_TYPES),
+          actionEditor(selected < m.KNOBS ? "Tourner" : "Glisser", "analog", selected, m.ANALOG_TYPES),
+          selected < m.KNOBS && actionEditor("Appuyer", "buttons", selected, m.BUTTON_TYPES),
           curveEditor(selected),
           controlLight(selected),
         ];
-  return [h("div.split", null, h("div.stage", null, deviceSvg()), h("div.side", null, ...side))];
+  return split("console", [profilesBar(), face()], right);
 }
 
-// --- Govee -------------------------------------------------------------------
+// --- Ampoules ----------------------------------------------------------------
 
-/** État d'ampoule : ce qui n'est pas coché reste inchangé. */
+function chips(looks) {
+  return h("span.chips", { "aria-hidden": "true" }, ...looks.slice(0, 5).map((l) => {
+    const c = m.lookColor(l);
+    const i = h(c ? "i" : "i.off");
+    if (c) i.style.setProperty("--c", c);
+    return i;
+  }));
+}
+
+/** État d'ampoule : ce qui n'est pas réglé reste inchangé. */
 function lookEditor(get) {
   const l = get();
-  if (l.on === false) {
-    return h("div.row", null, check("Éteindre", true, () => edit(() => delete get().on, true)));
-  }
-  const kind = l.color ? "color" : l.kelvin ? "kelvin" : "none";
-  return h(
-    "div.row",
-    null,
-    check("Éteindre", false, () => edit(() => {
-      for (const k of Object.keys(get())) delete get()[k];
-      get().on = false;
-    }, true)),
+  const kind = l.on === false ? "off" : l.color ? "color" : l.kelvin ? "kelvin" : "none";
+  return [
     field(
       "Lumière",
-      select(kind, [["none", "Inchangée"], ["color", "Couleur"], ["kelvin", "Blanc"]], (v) =>
+      select(kind, [["none", "Sans changer la couleur"], ["color", "Couleur"], ["kelvin", "Blanc"], ["off", "Éteinte"]], (v) =>
         edit(() => {
-          delete get().color;
-          delete get().kelvin;
-          if (v === "color") get().color = "#ff8000";
-          if (v === "kelvin") get().kelvin = 4000;
+          const look = get();
+          for (const k of ["on", "color", "kelvin"]) delete look[k];
+          if (v === "off") {
+            delete look.brightness;
+            look.on = false;
+          }
+          if (v === "color") look.color = "#ff8000";
+          if (v === "kelvin") look.kelvin = 4000;
         }, true),
       ),
     ),
-    kind === "color" && field("Couleur", color(l.color, (v) => edit(() => (get().color = v)))),
+    kind === "color" && field("", color(l.color, (v) => edit(() => (get().color = v)))),
     kind === "kelvin" && field("Kelvins", range(l.kelvin, 2000, 9000, (v) => edit(() => (get().kelvin = v)))),
-    check("Luminosité", l.brightness !== undefined, (on) =>
-      edit(() => {
-        if (on) get().brightness = 80;
-        else delete get().brightness;
-      }, true),
-    ),
-    l.brightness !== undefined && range(l.brightness, 1, 100, (v) => edit(() => (get().brightness = v))),
-  );
+    kind !== "off" &&
+      checkRow("Régler l'intensité", l.brightness !== undefined, (on) =>
+        edit(() => {
+          if (on) get().brightness = 80;
+          else delete get().brightness;
+        }, true),
+      ),
+    l.brightness !== undefined && field("Intensité", range(l.brightness, 1, 100, (v) => edit(() => (get().brightness = v)))),
+  ].filter(Boolean);
 }
 
 const tryLook = (target, look) => invoke("govee_try", { target, look }).catch(toast);
 
-const rename = (fn) => (v, el) => {
-  const before = el.defaultValue;
-  if (v !== before) edit(() => fn(before, v) || toast("Ce nom est vide ou déjà pris."), true);
-};
-function nameInput(value, fn) {
-  const el = text(value, rename(fn), { "aria-label": "Nom" });
-  el.defaultValue = value;
-  return el;
-}
-
-function lookCard(list, item, bodyParts, tryIt) {
-  const g = govee();
-  const at = g[list].indexOf(item);
-  const move = (step) => button(step < 0 ? "↑" : "↓", () => edit(() => m.moveLook(govee(), list, item.name, step), true));
-  const up = move(-1);
-  const down = move(1);
-  up.disabled = at === 0;
-  down.disabled = at === g[list].length - 1;
-  up.setAttribute("aria-label", "Monter");
-  down.setAttribute("aria-label", "Descendre");
-  return h(
-    "div.card",
-    null,
-    h(
-      "div.row",
-      null,
-      nameInput(item.name, (from, to) => m.renameLook(cfg(), list, from, to)),
-      check("Dans le cycle", m.inCycle(g, list, item.name), () => edit(() => m.toggleCycle(govee(), list, item.name), true)),
-      up,
-      down,
-      button("Essayer", tryIt),
-      confirmButton("Supprimer", () => edit(() => m.removeLook(cfg(), list, item.name), true)),
-    ),
-    ...bodyParts,
+/** Renomme avec `fn(avant, après)` et garde l'élément ouvert. */
+function nameField(value, fn, follow = true) {
+  return field(
+    "Nom",
+    text(value, (v) => {
+      if (v === value) return;
+      edit(() => {
+        if (!fn(value, v)) toast("Ce nom est vide ou déjà pris.");
+        else if (follow) opened.key = v;
+      }, true);
+    }),
   );
 }
 
-function sceneCard(scene) {
+const inGroup = (members, name) => members.some((x) => m.slug(x) === m.slug(name));
+
+function membership(group, light) {
+  return (on) =>
+    edit(() => {
+      const rest = govee().groups[group].filter((x) => m.slug(x) !== m.slug(light));
+      govee().groups[group] = on ? [...rest, light] : rest;
+    }, true);
+}
+
+function lightDetail(l) {
+  const groups = Object.entries(govee().groups);
+  return [
+    h("div.head", null, h("h1", null, l.name), confirmButton("Oublier", () => edit(() => m.removeLight(cfg(), l.id), true))),
+    h(
+      "section",
+      null,
+      nameField(l.name, (from, to) => m.renameLight(cfg(), from, to), false),
+      field("Adresse", h("span", null, l.ip ?? "Inconnue, lance une recherche")),
+      l.sku && field("Modèle", h("span", null, l.sku)),
+      groups.length > 0 &&
+        field("Groupes", h("span.group", null, ...groups.map(([g, members]) => check(g, inGroup(members, l.name), membership(g, l.name))))),
+    ),
+  ];
+}
+
+function groupDetail([name, members]) {
+  return [
+    h("div.head", null, h("h1", null, name), confirmButton("Supprimer", () => edit(() => delete govee().groups[name], true))),
+    h(
+      "section",
+      null,
+      nameField(name, (from, to) => m.renameGroup(cfg(), from, to)),
+      field(
+        "Ampoules",
+        govee().lights.length
+          ? h("span.group", null, ...govee().lights.map((l) => check(l.name, inGroup(members, l.name), membership(name, l.name))))
+          : h("span.soft", null, "Aucune ampoule connue"),
+      ),
+    ),
+  ];
+}
+
+/** En-tête et rang, communs aux scènes et aux presets. */
+function lookHead(list, item, tryIt) {
+  const items = govee()[list];
+  const at = items.indexOf(item);
+  const move = (label, step, off) => {
+    const b = button(label, () => edit(() => m.moveLook(govee(), list, item.name, step), true));
+    b.disabled = off;
+    return b;
+  };
+  return [
+    h(
+      "div.head",
+      null,
+      h("h1", null, item.name),
+      h("span.inline", null, button("Essayer", tryIt, "main"), confirmButton("Supprimer", () => edit(() => m.removeLook(cfg(), list, item.name), true))),
+    ),
+    h(
+      "section",
+      null,
+      nameField(item.name, (from, to) => m.renameLook(cfg(), list, from, to)),
+      field("Ordre", h("span.inline", null, move("Monter", -1, at === 0), move("Descendre", 1, at === items.length - 1))),
+      checkRow(
+        list === "scenes" ? "Passe avec « Scène + » et « Scène − »" : "Passe avec « Preset suivant »",
+        m.inCycle(govee(), list, item.name),
+        () => edit(() => m.toggleCycle(govee(), list, item.name), true),
+      ),
+    ),
+  ];
+}
+
+function sceneDetail(scene) {
   const entries = () => govee().scenes.find((s) => s.name === scene.name).entries;
-  return lookCard(
-    "scenes",
-    scene,
-    [
-      ...scene.entries.map((e, i) =>
-        h(
+  return [
+    ...lookHead("scenes", scene, () => entries().forEach((e) => tryLook(e.target, e.look))),
+    h(
+      "section",
+      null,
+      h("h2", null, "Ce que fait la scène"),
+      ...scene.entries.map((e, i) => {
+        const box = h(
           "div.entry",
           null,
-          lightPicker(e.target, (v) => edit(() => (entries()[i].target = v))),
-          lookEditor(() => entries()[i].look),
-          button("Retirer", () => edit(() => entries().splice(i, 1), true)),
-        ),
-      ),
-      button("Ajouter une ampoule ou un groupe", () => edit(() => entries().push({ target: m.ALL_LIGHTS, look: { color: "#ff8000" } }), true)),
-    ],
-    () => entries().forEach((e) => tryLook(e.target, e.look)),
-  );
+          field("Pour", lightPicker(e.target, (v) => edit(() => (entries()[i].target = v), true))),
+          ...lookEditor(() => entries()[i].look),
+          h("div.under", null, button("Retirer", () => edit(() => entries().splice(i, 1), true))),
+        );
+        box.style.setProperty("--c", m.lookColor(e.look) ?? "#15181a");
+        return box;
+      }),
+      button("Ajouter des ampoules", () => edit(() => entries().push({ target: m.ALL_LIGHTS, look: { color: "#ff8000" } }), true)),
+    ),
+  ];
 }
 
-function presetCard(preset) {
+function presetDetail(preset) {
   const get = () => govee().presets.find((p) => p.name === preset.name).look;
-  return lookCard("presets", preset, [lookEditor(get)], () => tryLook(m.ALL_LIGHTS, get()));
+  return [
+    ...lookHead("presets", preset, () => tryLook(m.ALL_LIGHTS, get())),
+    h(
+      "section",
+      null,
+      h("h2", null, "Lumière du preset"),
+      h("p.hint", null, "Le bouton de la PCPanel choisit les ampoules. « Essayer » l'applique à toutes."),
+      ...lookEditor(get),
+    ),
+  ];
+}
+
+/** Listes de gauche : contenu, ajout et volet de droite. */
+const LISTS = {
+  lights: { title: "Ampoules", items: (g) => g.lights.map((l) => [l.id, l.name, l.sku, null, l]), detail: lightDetail },
+  groups: {
+    title: "Groupes",
+    items: (g) => Object.entries(g.groups).map(([n, ms]) => [n, n, String(ms.length), null, [n, ms]]),
+    detail: groupDetail,
+    add: (g) => {
+      const name = m.uniqueName("Groupe", m.targetNames(g));
+      g.groups[name] = [];
+      return name;
+    },
+  },
+  scenes: {
+    title: "Scènes",
+    items: (g) => g.scenes.map((s) => [s.name, s.name, "", s.entries.map((e) => e.look), s]),
+    detail: sceneDetail,
+    add: (g) => addLook(g.scenes, "Scène", { entries: [{ target: m.ALL_LIGHTS, look: { color: "#ff8000" } }] }),
+  },
+  presets: {
+    title: "Presets",
+    items: (g) => g.presets.map((p) => [p.name, p.name, "", [p.look], p]),
+    detail: presetDetail,
+    add: (g) => addLook(g.presets, "Preset", { look: { color: "#ff8000" } }),
+  },
+};
+
+function addLook(list, base, content) {
+  const name = m.uniqueName(base, list.map((x) => x.name));
+  list.push({ name, ...content });
+  return name;
+}
+
+function search() {
+  invoke("govee_scan").catch(toast);
+  toast("Recherche lancée. Les ampoules trouvées s'ajoutent à la liste.");
 }
 
 function goveeView() {
   const g = govee();
-  const add = (list, make) => () =>
-    edit(() => govee()[list].push({ name: m.uniqueName(list === "scenes" ? "Scène" : "Preset", govee()[list].map((x) => x.name)), ...make }), true);
-  return [
+  const left = Object.entries(LISTS).map(([list, def]) =>
     h(
-      "section",
+      "div.list",
       null,
-      h("h2", null, "Ampoules"),
       h(
-        "div.row",
+        "header",
         null,
-        button("Chercher sur le réseau", () => {
-          invoke("govee_scan").catch(toast);
-          toast("Recherche lancée. Les nouvelles ampoules apparaissent ici d'elles-mêmes.");
-        }, "main"),
-        g.lights.length > 0 && button("Identifier", () => invoke("govee_identify").catch(toast)),
-        state.hasGoveeControl &&
-          confirmButton("Réimporter GoveeControl", () =>
-            invoke("import_govee").then((w) => report("GoveeControl importé.", w)).catch(toast)),
+        h("h2", null, def.title),
+        list === "lights"
+          ? button("Chercher", search)
+          : button("Ajouter", () => edit(() => (opened = { list, key: def.add(govee()) }), true)),
       ),
-      g.lights.length === 0
-        ? h("p.hint", null, "Aucune ampoule. Active « Contrôle LAN » pour chacune dans l'appli Govee Home, puis lance la recherche.")
-        : h(
-            "table",
-            null,
-            h("thead", null, h("tr", null, h("th", null, "Nom"), h("th", null, "Adresse"), h("th", null, "Modèle"), h("th", null, ""))),
-            h(
-              "tbody",
-              null,
-              ...g.lights.map((l) =>
-                h(
-                  "tr",
-                  null,
-                  h("td", null, nameInput(l.name, (from, to) => m.renameLight(cfg(), from, to))),
-                  h("td", null, l.ip ?? "inconnue"),
-                  h("td", null, l.sku),
-                  h("td", null, confirmButton("Oublier", () => edit(() => m.removeLight(cfg(), l.id), true))),
-                ),
-              ),
-            ),
-          ),
-    ),
-    h(
-      "section",
-      null,
-      h("h2", null, "Groupes"),
-      ...Object.entries(g.groups).map(([name, members]) =>
-        h(
-          "div.card",
-          null,
-          h(
-            "div.row",
-            null,
-            nameInput(name, (from, to) => m.renameGroup(cfg(), from, to)),
-            confirmButton("Supprimer", () => edit(() => delete govee().groups[name], true)),
-          ),
-          h(
-            "div.row",
-            null,
-            ...g.lights.map((l) =>
-              check(l.name, members.some((x) => m.slug(x) === m.slug(l.name)), (on) =>
-                edit(() => {
-                  const rest = govee().groups[name].filter((x) => m.slug(x) !== m.slug(l.name));
-                  govee().groups[name] = on ? [...rest, l.name] : rest;
-                }),
-              ),
-            ),
-          ),
+      ...def.items(g).map(([key, name, note, looks]) =>
+        pressed(
+          h("button.item", { type: "button", onclick: () => {
+            opened = { list, key };
+            draw();
+          } }, looks && chips(looks), h("span.name", null, name), note && h("small", null, note)),
+          opened.list === list && opened.key === key,
         ),
       ),
-      button("Nouveau groupe", () => edit(() => (govee().groups[m.uniqueName("Groupe", m.targetNames(govee()))] = []), true)),
     ),
-    h("section", null, h("h2", null, "Scènes"), ...g.scenes.map(sceneCard), button("Nouvelle scène", add("scenes", { entries: [] }))),
-    h(
-      "section",
-      null,
-      h("h2", null, "Presets"),
-      h("p.hint", null, "Un état à appliquer à l'ampoule ou au groupe choisi sur le bouton. « Essayer » l'applique à toutes les ampoules."),
-      ...g.presets.map(presetCard),
-      button("Nouveau preset", add("presets", { look: { color: "#ff8000" } })),
-    ),
+  );
+  const item = LISTS[opened.list].items(g).find(([key]) => key === opened.key);
+  const right = item ? LISTS[opened.list].detail(item[4]) : goveeHome(g);
+  return split("library", left, right);
+}
+
+function goveeHome(g) {
+  const again =
+    state.hasGoveeControl &&
+    confirmButton("Réimporter GoveeControl", () => invoke("import_govee").then((w) => report("GoveeControl importé.", w)).catch(toast));
+  if (g.lights.length === 0) {
+    return [
+      h("h1", null, "Aucune ampoule pour l'instant"),
+      h("p.hint", null, "Dans l'appli Govee Home, active « Contrôle LAN » pour chaque ampoule. Lance ensuite la recherche : elles doivent être sur le même réseau que ce PC."),
+      h("div.inline", null, button("Chercher les ampoules", search, "main"), again),
+    ];
+  }
+  return [
+    h("h1", null, g.lights.length > 1 ? `${g.lights.length} ampoules` : "1 ampoule"),
+    h("p.hint", null, "Choisis une ampoule, un groupe, une scène ou un preset dans la liste pour le régler."),
+    h("p.hint", null, "« Identifier » donne une couleur différente à chaque ampoule pendant quelques secondes, puis leur rend leur état."),
+    h("div.inline", null, button("Identifier", () => invoke("govee_identify").catch(toast), "main"), again),
   ];
 }
 
@@ -718,49 +796,51 @@ function goveeView() {
 function browserView() {
   const b = state.browser;
   const token = cfg().settings.browser.token;
-  return [
+  const copy = () => navigator.clipboard.writeText(token).then(() => toast("Jeton copié."), toast);
+  const create = () => invoke("export_extension").then((p) => toast(`Extension créée : ${p}`)).catch(toast);
+  const steps = h(
+    "ol",
+    null,
+    h("li", null, h("div.inline", null, "Crée le fichier de l'extension.", button("Créer l'extension", create, b.connected ? "" : "main"))),
+    h("li", null, "Dans Firefox Developer Edition, ouvre ", h("code", null, "about:config"), " et passe ", h("code", null, "xpinstall.signatures.required"), " à ", h("code", null, "false"), "."),
+    h("li", null, "Glisse ", h("code", null, "potard-firefox.xpi"), " dans Firefox et accepte l'accès aux sites."),
+    h("li", null, h("div.inline", null, "Clique sur l'icône Potard dans Firefox et colle le jeton.", button("Copier le jeton", copy))),
+  );
+  return h(
+    "div.single",
+    null,
     h(
       "section",
       null,
-      h("h2", null, "Extension Firefox"),
-      h("p", null, h("span", { className: b.connected ? "dot on" : "dot" }), b.connected ? " Reliée à Potard" : " Non reliée"),
-      h(
-        "ol",
-        null,
-        h("li", null, "Crée le fichier de l'extension : ", button("Créer et ouvrir le dossier", () => invoke("export_extension").then((p) => toast(`Extension écrite : ${p}`)).catch(toast), "main")),
-        h("li", null, "Dans Firefox Developer Edition, ouvre ", h("code", null, "about:config"), " et mets ", h("code", null, "xpinstall.signatures.required"), " à ", h("code", null, "false"), "."),
-        h("li", null, "Glisse ", h("code", null, "potard-firefox.xpi"), " dans Firefox et accepte l'accès aux sites."),
-        h("li", null, "Clique sur l'icône Potard de Firefox et colle ce jeton :"),
-      ),
-      h(
-        "div.row",
-        null,
-        text(token, () => {}, { readOnly: true, className: "token", "aria-label": "Jeton", onfocus: (e) => e.target.select() }),
-        button("Copier", () => navigator.clipboard.writeText(token).then(() => toast("Jeton copié."), toast)),
-      ),
+      h("h1", null, b.connected ? "Firefox est relié" : "Relie Firefox à Potard"),
+      h("p.hint", null, "Chaque site a son propre volume, qui se multiplie avec celui de Firefox dans Windows."),
+      b.connected ? h("details.help", null, h("summary", null, "Réinstaller l'extension"), steps) : steps,
     ),
-    h(
-      "section",
-      null,
-      h("h2", null, "Sites en lecture"),
-      b.playing.length ? h("ul", null, ...b.playing.map((s) => h("li", null, s))) : h("p.hint", null, "Aucun site ne joue de son."),
-      h("p.hint", null, "Le volume d'un site se multiplie avec celui de Firefox dans Windows."),
-    ),
-  ];
+    b.connected &&
+      h(
+        "section",
+        null,
+        h("h2", null, "En train de jouer"),
+        b.playing.length
+          ? h("ul.sites", null, ...b.playing.map((s) => h("li", null, s)))
+          : h("p.hint", null, "Aucun son en ce moment. Lance une vidéo : son site apparaît ici."),
+      ),
+  );
 }
 
 // --- Réglages ----------------------------------------------------------------
 
 function settingsView() {
   const s = () => cfg().settings;
-  const obs = s().obs;
-  const vm = s().voicemeeter;
-  return [
+  const { obs, voicemeeter: vm } = s();
+  return h(
+    "div.single",
+    null,
     h(
       "section",
       null,
-      h("h2", null, "Windows"),
-      check("Démarrer avec Windows", state.autostart, (on) =>
+      h("h1", null, "Réglages"),
+      check("Démarrer Potard avec Windows", state.autostart, (on) =>
         invoke("autostart", { on })
           .then((v) => {
             state.autostart = v;
@@ -774,36 +854,32 @@ function settingsView() {
       null,
       h("h2", null, "OBS"),
       check("Piloter OBS", obs.enabled, (v) => edit(() => (s().obs.enabled = v), true)),
-      obs.enabled &&
-        h(
-          "div.row",
-          null,
-          field("Adresse", text(obs.address, (v) => edit(() => (s().obs.address = v)))),
-          field("Port", number(obs.port, 1, 65535, (v) => edit(() => (s().obs.port = v)))),
-          field("Mot de passe", text(obs.password, (v) => edit(() => (s().obs.password = v || null)), { type: "password" })),
-        ),
-      h("p.hint", null, "À activer aussi dans OBS : Outils, Paramètres du serveur WebSocket."),
+      ...(obs.enabled
+        ? [
+            field("Adresse", text(obs.address, (v) => edit(() => (s().obs.address = v)))),
+            field("Port", number(obs.port, 1, 65535, (v) => edit(() => (s().obs.port = v)))),
+            field("Mot de passe", text(obs.password, (v) => edit(() => (s().obs.password = v || null)), { type: "password" })),
+            h("p.hint", null, "Dans OBS, active le serveur WebSocket depuis le menu Outils."),
+          ]
+        : []),
     ),
     h(
       "section",
       null,
       h("h2", null, "Voicemeeter"),
       check("Piloter Voicemeeter", vm.enabled, (v) => edit(() => (s().voicemeeter.enabled = v), true)),
-      vm.enabled && field("Dossier d'installation", text(vm.path, (v) => edit(() => (s().voicemeeter.path = v)))),
+      vm.enabled && field("Dossier", text(vm.path, (v) => edit(() => (s().voicemeeter.path = v)))),
     ),
-    h(
-      "section",
-      null,
-      h("h2", null, "Logiciel PCPanel officiel"),
-      state.hasOfficial
-        ? h("div", null,
-            h("p.hint", null, "Remplace tous les profils de Potard, ainsi que les réglages OBS et Voicemeeter, par ceux de l'officiel."),
-            confirmButton("Réimporter la config officielle", () =>
-              invoke("import_official").then((w) => report("Config officielle importée.", w)).catch(toast)))
-        : h("p.hint", null, "Aucune config officielle trouvée sur ce PC."),
-    ),
-    h("p.hint", null, `Potard ${state.version}`),
-  ];
+    state.hasOfficial &&
+      h(
+        "section",
+        null,
+        h("h2", null, "Logiciel PCPanel officiel"),
+        h("p.hint", null, "Remplace tes profils et tes réglages OBS et Voicemeeter par ceux de l'officiel."),
+        confirmButton("Réimporter sa config", () => invoke("import_official").then((w) => report("Config officielle importée.", w)).catch(toast)),
+      ),
+    h("p.soft", null, `Version ${state.version}`),
+  );
 }
 
 // --- Affichage ---------------------------------------------------------------
@@ -812,10 +888,12 @@ const VIEWS = { controls: controlsView, govee: goveeView, browser: browserView, 
 
 function draw() {
   const view = document.getElementById("view");
-  const scroll = view.scrollTop;
-  document.getElementById("top").replaceChildren(...header().filter(Boolean));
-  view.replaceChildren(...VIEWS[tab]().filter(Boolean));
-  view.scrollTop = scroll;
+  const panes = () => [...view.querySelectorAll(".left, .right, .single")];
+  const scroll = view.dataset.tab === tab ? panes().map((p) => p.scrollTop) : [];
+  view.dataset.tab = tab;
+  document.getElementById("top").replaceChildren(...header());
+  view.replaceChildren(VIEWS[tab]());
+  panes().forEach((p, i) => (p.scrollTop = scroll[i] ?? 0));
 }
 
 /** Redessine, mais pas sous les doigts de quelqu'un qui remplit un champ. */
@@ -853,7 +931,8 @@ async function start() {
     }),
     on("analog", ([index, value]) => {
       state.positions[index] = value;
-      drawDevice();
+      const el = document.querySelector(`.ctl[data-part="${index}"]`);
+      if (el) paint(el, index);
     }),
     on("connection", (id) => {
       state.connected = id;
