@@ -1,64 +1,42 @@
 # Potard — ce qu'il reste à faire
 
-*Projet en pause depuis le 22 décembre 2026.*
+*Mis à jour le 23 décembre 2026.*
 
 Conception complète : [`docs/superpowers/specs/2026-12-22-potard-design.md`](superpowers/specs/2026-12-22-potard-design.md).
 
 ## État actuel
 
-**Partie 1 — le cœur : terminée** (plan : [`docs/superpowers/plans/2026-12-22-potard-1-coeur.md`](superpowers/plans/2026-12-22-potard-1-coeur.md)).
-Potard remplace le logiciel officiel sur la PCPanel Pro :
-- toutes les actions de l'officiel 2.2 (son, boutons, profils, éclairage) ;
-- import automatique de `save.json` au premier lancement ;
-- icône dans la zone de notification ;
-- démarrage avec Windows ;
-- désactivation réversible du logiciel officiel.
+Les cinq parties sont écrites. **Seule la partie 1 (le cœur) a été essayée sur le matériel.** Les parties 2 à 5 et les corrections du 23 décembre ont été faites sans PCPanel, sans ampoules et hors du réseau de la maison.
 
-Vérifié par 65 tests et par un essai sur le matériel.
+| Partie | Où | Vérifié par |
+|---|---|---|
+| 1. Cœur | `crates/potard-core`, `potard-hid`, `potard-win` | tests, essai sur le matériel (avant les corrections) |
+| 2. Govee | `potard-core/src/govee*.rs`, `potard-net/src/govee/` | tests, fausse ampoule en UDP local |
+| 3. Réglages | `app/ui`, `app/src/window.rs` | tests du modèle, vraie fenêtre ouverte avec la config de test (sans PCPanel) |
+| 4. Volume par site | `extension/`, `potard-net/src/browser.rs` | tests, et essai complet avec Firefox Developer Edition |
+| 5. OBS, Voicemeeter | `potard-net/src/obs.rs`, `potard-win/src/voicemeeter.rs` | tests, faux serveur OBS ; jamais avec les vrais logiciels |
 
-Les ampoules Govee marchent encore grâce à l'ancien bricolage : les faux `.exe` « variateurs » et `govee.vbs`, dans `%USERPROFILE%\GoveeControl`.
+## À vérifier à la maison
 
-Installeur : `cargo tauri build` dans `app/` → `target/release/bundle/nsis/Potard_<version>_x64-setup.exe`.
+- [ ] **Import de GoveeControl.** Le format exact de `devices.json`, `config.json` et `state.json` n'était pas connu : l'import accepte plusieurs écritures. Lire `%APPDATA%\Potard\logs\` après le premier lancement. Une action non comprise reste sur l'ancien script, qui continue de marcher. La config d'avant est dans `config.avant-govee.json`.
+- [ ] Ampoules : slider (0 = éteint), scène +/−, scène orange, bouton « Identifier ». Rien ne doit partir au changement de profil tant que le slider n'a pas bougé.
+- [ ] Si les ampoules obéissent mais que la recherche ne trouve rien : pare-feu Windows (port UDP 4002).
+- [ ] Accepter ou non le retrait de `Govee variateurs.lnk` du démarrage : il est déplacé dans `%APPDATA%\Potard`, pas supprimé.
+- [ ] Extension Firefox : l'installer depuis l'onglet Navigateur, puis essayer un slider sur `youtube.com`.
+- [ ] Bouton maintenu pendant le branchement de la PCPanel : il ne doit rien déclencher.
+- [ ] Changer de profil puis quitter aussitôt : le profil doit être retenu.
 
-## Parties restantes (un plan chacune, à écrire au moment de s'y remettre)
+## Reste à faire
 
-### 2. Govee intégré
-- Protocole LAN Govee en Rust, en reprenant le comportement de `GoveeControl\govee.js` :
-  - découverte en multicast sur `239.255.255.250:4001`, réponses sur le port 4002, commandes sur le port 4003 ;
-  - chaque commande envoyée deux fois ;
-  - nouveau scan si une ampoule ne répond plus.
-- Actions analogiques : luminosité d'une ampoule ou d'un groupe (0 = éteint).
-- Actions bouton : allumer, éteindre, basculer, luminosité +/-, couleur, température, preset, cycle de presets, scène, scène suivante ou précédente.
-- Règle décidée : **« le premier mouvement prend la main »**. Au lancement et au changement de profil, rien n'est envoyé aux ampoules tant que le slider n'a pas bougé (variation d'au moins 2 %).
-- Débit limité : au plus une commande toutes les ~50 ms par ampoule, la dernière valeur étant toujours envoyée.
-- Import de `devices.json`, `config.json` et `state.json` de GoveeControl. Les actions `wscript.exe …govee.vbs …` deviennent des actions Govee natives, et `app_volume` sur `Govee-<nom>.exe` devient « luminosité Govee <nom> ».
-- Après l'import, proposer de retirer le raccourci `Govee variateurs.lnk` du dossier Démarrage, sans rien supprimer d'autre.
+- [ ] Signature Mozilla (facultative avec Firefox Developer Edition) : créer le compte, ajouter les secrets `AMO_JWT_ISSUER` et `AMO_JWT_SECRET`, puis lancer le workflow « Signer l'extension ».
+- [ ] OBS : proposer la liste des sources et des scènes au lieu d'un champ libre.
 
-### 3. Fenêtre de réglages
-- Fenêtre Tauri : schéma de la PCPanel Pro ; un clic sur une commande permet de choisir son action, ses réglages (min/max, log, anti-rebond) et son éclairage.
-- Gestion des profils : créer, renommer, dupliquer, supprimer.
-- Onglets Govee, Navigateur et Réglages (OBS, Voicemeeter, réimport de l'officiel).
-- Le schéma suit en direct la position des commandes. Ajouter `capabilities/default.json`.
+## Choix à connaître
 
-### 4. Volume par site web
-- Extension Firefox (WebExtension MV3) reliée à Potard par WebSocket local (127.0.0.1, jeton partagé) ou par native messaging.
-- Volume et muet par domaine sur tous les `<audio>`/`<video>`, y compris ceux ajoutés plus tard dans la page.
-- Jean utilise **Firefox Developer Edition**, qui accepte les extensions non signées. La signature Mozilla (non listée, clés AMO en secrets GitHub `AMO_JWT_ISSUER` / `AMO_JWT_SECRET`) reste utile pour la stabilité ; Jean est d'accord pour créer le compte.
-
-### 5. OBS et Voicemeeter
-- Déjà importés et stockés ; le moteur répond « pas encore pris en charge ».
-- À brancher : OBS WebSocket 5 (crate `obws`) et `VoicemeeterRemote64.dll` chargée dynamiquement.
-
-## Petits défauts connus (relevés en relecture)
-
-- [ ] Quitter moins d'une seconde après un changement de profil ne sauvegarde pas ce changement (vider la file de sauvegarde à la fermeture).
-- [ ] Une entrée de `save.json` d'un type connu mais sans paramètres devient « aucune action » sans avertissement.
-- [ ] Les profils sans nom deviennent tous « profil » : les renuméroter.
-- [ ] À la reconnexion, un bouton maintenu enfoncé peut déclencher son action (ignorer les boutons `initial`).
-- [ ] Si l'audio Windows est indisponible au démarrage, le moteur s'arrête et seul le journal le dit.
-- [ ] `ShellExecuteW` est appelé depuis un thread MTA ; Microsoft recommande STA.
-- [ ] Le journal d'erreur est indexé par commande ; le vider au changement de profil.
-- [ ] Fichier vide inutile : `crates/potard-core/Cargo.toml.tmp`.
+- OBS passe par `tungstenite` et non `obws` : la même bibliothèque sert déjà à l'extension, et cela évite un moteur asynchrone.
+- Sans ampoule connue, Potard n'ouvre aucun port et n'envoie rien : il faut cliquer sur « Chercher sur le réseau ».
+- Les ampoules connues sont interrogées toutes les 30 secondes ; deux silences de suite relancent une recherche.
+- Les sons produits par Web Audio (certains jeux) échappent au volume par site.
 
 ## Idées d'amélioration proposées (non validées)
 
@@ -69,7 +47,8 @@ Installeur : `cargo tauri build` dans `app/` → `target/release/bundle/nsis/Pot
 
 ## Pour reprendre
 
-- Outils : Rust (rustup, MSVC) et Visual Studio Build Tools (C++) sont installés ; `tauri-cli` 2 aussi (`cargo tauri`).
-- Tests : `cargo test --workspace`. Tests matériel : `cargo test -p potard-win --features hw -- --include-ignored`.
+- Outils : Rust (rustup, MSVC), Visual Studio Build Tools (C++), `tauri-cli` 2 (`cargo tauri`), Node pour les tests de l'interface et de l'extension.
+- Tests : voir le [README](../README.md). Tests matériel : `cargo test -p potard-win --features hw -- --include-ignored`.
+- Installeur : `cargo tauri build` dans `app/` → `target/release/bundle/nsis/Potard_<version>_x64-setup.exe`.
 - Journaux : `%APPDATA%\Potard\logs\` ; config : `%APPDATA%\Potard\config.json`.
 - Le démarrage automatique de l'officiel est sauvegardé dans la config (`officialAutostartBackup`) ; l'entrée « Réactiver le logiciel PCPanel officiel » du menu le remet.
