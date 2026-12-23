@@ -34,7 +34,7 @@ Les cinq parties sont écrites. **Seule la partie 1 (le cœur) a été essayée 
 ## Choix à connaître
 
 - OBS passe par `tungstenite` et non `obws` : la même bibliothèque sert déjà à l'extension, et cela évite un moteur asynchrone.
-- Sans ampoule connue, Potard n'ouvre aucun port et n'envoie rien : il faut cliquer sur « Chercher sur le réseau ».
+- Sans ampoule connue, Potard n'ouvre aucun port et n'envoie rien : il faut cliquer sur « Chercher ».
 - Les ampoules connues sont interrogées toutes les 30 secondes ; deux silences de suite relancent une recherche.
 - Les sons produits par Web Audio (certains jeux) échappent au volume par site.
 
