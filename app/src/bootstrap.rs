@@ -2,7 +2,10 @@
 
 use potard_core::config::store::{config_path, load, save};
 use potard_core::config::Config;
+use potard_core::govee_import::govee_control_dir;
 use potard_core::legacy::{import_legacy, legacy_save_path};
+
+use crate::govee_setup;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
@@ -19,8 +22,55 @@ pub fn choose_source(config_exists: bool, legacy_exists: bool) -> Source {
     }
 }
 
+pub struct Boot {
+    pub config: Config,
+    pub first_run: bool,
+    /// GoveeControl vient d'être repris et plus aucune action n'en dépend.
+    pub govee_control_unused: bool,
+}
+
+pub fn bootstrap() -> Boot {
+    let (mut config, first_run) = read_config();
+    let mut govee_control_unused = false;
+    let mut changed = false;
+    if config.settings.browser.token.is_empty() {
+        config.settings.browser.token = new_token();
+        changed = true;
+    }
+    let dir = govee_control_dir();
+    if !config.govee.imported && dir.is_dir() {
+        govee_setup::backup_config();
+        let report = govee_setup::import(&mut config, &dir);
+        govee_setup::log(&report);
+        govee_control_unused = config.govee.imported && report.conversion.left.is_empty();
+        changed = true;
+    }
+    if changed {
+        if let Err(e) = save(&config_path(), &config) {
+            tracing::error!("{e}");
+        }
+    }
+    Boot {
+        config,
+        first_run,
+        govee_control_unused,
+    }
+}
+
+/// 128 bits aléatoires en hexadécimal ; vide (extension refusée) si le système n'en fournit pas.
+fn new_token() -> String {
+    let mut bytes = [0u8; 16];
+    match getrandom::fill(&mut bytes) {
+        Ok(()) => bytes.iter().map(|b| format!("{b:02x}")).collect(),
+        Err(e) => {
+            tracing::error!("jeton de l'extension : {e}");
+            String::new()
+        }
+    }
+}
+
 /// Renvoie la config et `true` si c'est un premier lancement.
-pub fn bootstrap() -> (Config, bool) {
+fn read_config() -> (Config, bool) {
     let path = config_path();
     match choose_source(path.exists(), legacy_save_path().exists()) {
         Source::Existing => match load(&path) {

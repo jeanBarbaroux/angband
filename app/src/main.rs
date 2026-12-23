@@ -2,18 +2,28 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod bootstrap;
+mod extension;
+mod govee_setup;
 mod official;
+mod saver;
+mod window;
 
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender};
-use potard_core::config::store::{config_path, save};
-use potard_core::config::Config;
+use potard_core::backend::{BackendResult, External};
+use potard_core::config::store::config_path;
+use potard_core::config::{Config, ANALOG_COUNT};
 use potard_core::engine::{run_engine, Engine, EngineInput, EngineOutput};
 use potard_hid::{DeviceEvent, PanelLink};
+use potard_net::browser::Browser;
+use potard_net::govee::Govee;
+use potard_net::obs::{Obs, ObsCommand};
+use potard_win::voicemeeter::Voicemeeter;
 use potard_win::WinBackend;
+use saver::Saver;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{TrayIcon, TrayIconBuilder};
 use tauri::{AppHandle, Manager, RunEvent, Wry};
@@ -27,12 +37,57 @@ const TRAY_ID: &str = "potard";
 struct Shared {
     config: Config,
     connected: Option<String>,
+    positions: [Option<u8>; ANALOG_COUNT],
+}
+
+/// Les logiciels et appareils tiers que le moteur peut commander.
+#[derive(Clone)]
+struct Services {
+    govee: Govee,
+    obs: Obs,
+    voicemeeter: Arc<Mutex<Voicemeeter>>,
+    browser: Browser,
+}
+
+impl Services {
+    fn run(&self, cmd: External) -> BackendResult {
+        match cmd {
+            External::Govee(c) => {
+                self.govee.send(c);
+                Ok(())
+            }
+            External::ObsVolume { source, level } => self.obs.send(ObsCommand::Volume { source, level }),
+            External::ObsScene { scene } => self.obs.send(ObsCommand::Scene(scene)),
+            External::ObsMute { source, mode } => self.obs.send(ObsCommand::Mute { source, mode }),
+            External::VoicemeeterDial { dial, level } => self.voicemeeter.lock().unwrap().dial(&dial, level),
+            External::VoicemeeterButton(b) => self.voicemeeter.lock().unwrap().button(&b),
+            External::SiteVolume { site, level } => self.browser.set_volume(&site, level),
+            External::SiteMute { site, mode } => self.browser.mute(&site, mode),
+        }
+    }
+
+    /// Transmet aux services ce qui les concerne dans une nouvelle config.
+    fn update(&self, old: &Config, new: &Config) {
+        if old.govee.lights != new.govee.lights {
+            self.govee.set_lights(new.govee.lights.clone());
+        }
+        if old.settings.obs != new.settings.obs {
+            self.obs.configure(new.settings.obs.clone());
+        }
+        if old.settings.voicemeeter != new.settings.voicemeeter {
+            self.voicemeeter
+                .lock()
+                .unwrap()
+                .configure(new.settings.voicemeeter.clone());
+        }
+    }
 }
 
 struct AppState {
     shared: Arc<Mutex<Shared>>,
     engine: Sender<EngineInput>,
-    saver: Sender<Config>,
+    saver: Saver,
+    services: Services,
 }
 
 fn main() {
@@ -40,9 +95,10 @@ fn main() {
     tracing::info!("Potard {} démarre", potard_core::version());
 
     let app = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|_, _, _| {}))
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| window::open(app)))
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(window::handler())
         .setup(|app| {
             setup(app.handle())?;
             Ok(())
@@ -50,11 +106,11 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("démarrage de Tauri");
 
-    app.run(|_, event| {
-        // Aucune fenêtre : seule l'entrée « Quitter » (exit avec code) ferme l'appli.
-        if let RunEvent::ExitRequested { api, code: None, .. } = event {
-            api.prevent_exit();
-        }
+    app.run(|app, event| match event {
+        // Fermer la fenêtre ne ferme pas l'appli : seule l'entrée « Quitter » (exit avec code) le fait.
+        RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
+        RunEvent::Exit => app.state::<AppState>().saver.flush(),
+        _ => {}
     });
 }
 
@@ -78,12 +134,16 @@ fn init_logging() -> Option<tracing_appender::non_blocking::WorkerGuard> {
 }
 
 fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    let (config, first_run) = bootstrap::bootstrap();
+    let bootstrap::Boot {
+        config,
+        first_run,
+        govee_control_unused,
+    } = bootstrap::bootstrap();
 
     let (dev_tx, dev_rx) = crossbeam_channel::unbounded::<DeviceEvent>();
     let (eng_tx, eng_rx) = crossbeam_channel::unbounded::<EngineInput>();
     let (out_tx, out_rx) = crossbeam_channel::unbounded::<EngineOutput>();
-    let (save_tx, save_rx) = crossbeam_channel::unbounded::<Config>();
+    let saver = Saver::start(config_path(), Duration::from_secs(1));
 
     let link = PanelLink::start(dev_tx);
     let writes = link.sender();
@@ -99,33 +159,51 @@ fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         }
     })?;
 
+    let seen = eng_tx.clone();
+    let handle = app.clone();
+    let services = Services {
+        govee: Govee::start(config.govee.lights.clone(), move |light| {
+            let _ = seen.send(EngineInput::GoveeSeen(vec![light]));
+        }),
+        obs: Obs::start(config.settings.obs.clone()),
+        voicemeeter: Arc::new(Mutex::new(Voicemeeter::new(config.settings.voicemeeter.clone()))),
+        browser: Browser::start(&config.settings.browser, move |status| {
+            window::emit(&handle, "browser", status);
+        }),
+    };
+
     // Moteur, sur son propre thread (COM y est initialisé).
     let engine_config = config.clone();
+    let engine_services = services.clone();
+    let handle = app.clone();
     thread::Builder::new().name("potard-engine".into()).spawn(move || {
-        let backend = match WinBackend::new(move |packets| {
+        let lighting = move |packets| {
             let _ = writes.send(packets);
-        }) {
-            Ok(b) => b,
-            Err(e) => {
-                tracing::error!("audio Windows indisponible : {e}");
-                return;
-            }
         };
+        let (backend, audio) = WinBackend::new(lighting, move |cmd| engine_services.run(cmd));
+        if let Err(e) = audio {
+            tracing::error!("audio Windows indisponible : {e}");
+            handle
+                .dialog()
+                .message(
+                    "L'audio de Windows ne répond pas : les volumes ne fonctionnent pas pour l'instant.\n\n\
+                     Potard réessaiera à chaque mouvement d'une commande.",
+                )
+                .title("Potard")
+                .show(|_| {});
+        }
         run_engine(Engine::new(engine_config, backend), eng_rx, out_tx);
     })?;
 
-    thread::Builder::new()
-        .name("potard-save".into())
-        .spawn(move || run_saver(save_rx))?;
-
     let shared = Arc::new(Mutex::new(Shared {
         config,
-        connected: None,
+        ..Shared::default()
     }));
     app.manage(AppState {
         shared: shared.clone(),
         engine: eng_tx,
-        saver: save_tx,
+        saver,
+        services,
     });
 
     let tray = TrayIconBuilder::with_id(TRAY_ID)
@@ -148,35 +226,37 @@ fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         }
         offer_disable_official(app);
     }
-    Ok(())
-}
-
-/// Écrit la config au plus une fois par seconde (la dernière reçue).
-fn run_saver(rx: Receiver<Config>) {
-    while let Ok(mut cfg) = rx.recv() {
-        thread::sleep(Duration::from_secs(1));
-        if let Some(last) = rx.try_iter().last() {
-            cfg = last;
-        }
-        if let Err(e) = save(&config_path(), &cfg) {
-            tracing::error!("{e}");
-        }
+    if govee_control_unused {
+        offer_remove_dimmers(app);
     }
+    Ok(())
 }
 
 fn run_outputs(app: AppHandle, rx: Receiver<EngineOutput>) {
     for o in rx {
         let state = app.state::<AppState>();
-        {
-            let mut s = state.shared.lock().unwrap();
-            match o {
-                EngineOutput::ConfigChanged(cfg) => {
-                    let _ = state.saver.send(cfg.clone());
-                    s.config = cfg;
+        match o {
+            EngineOutput::Analog { index, value } => {
+                if let Some(p) = state.shared.lock().unwrap().positions.get_mut(usize::from(index)) {
+                    *p = Some(value);
                 }
-                EngineOutput::Connection { serial } => s.connected = serial,
-                EngineOutput::ProfileChanged { .. } => {}
+                window::emit(&app, "analog", (index, value));
+                continue; // le menu n'affiche pas les positions
             }
+            EngineOutput::ConfigChanged(cfg) => {
+                state.saver.save(cfg.clone());
+                window::emit(&app, "config", &cfg);
+                let old = std::mem::replace(&mut state.shared.lock().unwrap().config, cfg.clone());
+                state.services.update(&old, &cfg);
+            }
+            EngineOutput::Connection { serial } => {
+                let mut s = state.shared.lock().unwrap();
+                s.positions = Default::default();
+                s.connected = serial.clone();
+                drop(s);
+                window::emit(&app, "connection", serial);
+            }
+            EngineOutput::ProfileChanged { .. } => {}
         }
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || {
@@ -189,6 +269,8 @@ fn run_outputs(app: AppHandle, rx: Receiver<EngineOutput>) {
 
 fn build_menu(app: &AppHandle, s: &Shared) -> tauri::Result<Menu<Wry>> {
     let menu = Menu::new(app)?;
+    menu.append(&MenuItem::with_id(app, "settings", "Réglages…", true, None::<&str>)?)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
     let device = s.connected.as_ref().and_then(|id| s.config.devices.get(id));
     match device {
         Some(dev) => {
@@ -257,16 +339,10 @@ fn on_menu(app: &AppHandle, event: tauri::menu::MenuEvent) {
     let state = app.state::<AppState>();
     if let Some(name) = id.strip_prefix("profile:") {
         let _ = state.engine.send(EngineInput::SwitchProfile(name.to_owned()));
+    } else if id == "settings" {
+        window::open(app);
     } else if id == "autostart" {
-        let auto = app.autolaunch();
-        let r = if auto.is_enabled().unwrap_or(false) {
-            auto.disable()
-        } else {
-            auto.enable()
-        };
-        if let Err(e) = r {
-            tracing::warn!("démarrage automatique : {e}");
-        }
+        set_autostart(app, !app.autolaunch().is_enabled().unwrap_or(false));
     } else if id == "official-restore" {
         update_settings(app, |s| official::restore(&mut s.official_autostart_backup));
     } else if id == "quit" {
@@ -275,6 +351,13 @@ fn on_menu(app: &AppHandle, event: tauri::menu::MenuEvent) {
     }
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         refresh_tray(app, &tray);
+    }
+}
+
+fn set_autostart(app: &AppHandle, on: bool) {
+    let auto = app.autolaunch();
+    if let Err(e) = if on { auto.enable() } else { auto.disable() } {
+        tracing::warn!("démarrage automatique : {e}");
     }
 }
 
@@ -305,6 +388,25 @@ fn offer_disable_official(app: &AppHandle) {
                 if let Some(tray) = handle.tray_by_id(TRAY_ID) {
                     refresh_tray(&handle, &tray);
                 }
+            }
+        });
+}
+
+/// Les ampoules sont pilotées en direct : les faux « variateurs » n'ont plus à démarrer avec Windows.
+fn offer_remove_dimmers(app: &AppHandle) {
+    if govee_setup::startup_shortcut().is_none() {
+        return;
+    }
+    app.dialog()
+        .message(
+            "Potard pilote maintenant les ampoules Govee lui-même. Retirer « Govee variateurs » du démarrage de Windows ?\n\n\
+             (Le raccourci est mis de côté dans le dossier de Potard ; rien d'autre n'est supprimé.)",
+        )
+        .title("Potard")
+        .buttons(MessageDialogButtons::OkCancelCustom("Oui".into(), "Non".into()))
+        .show(|yes| {
+            if yes {
+                govee_setup::remove_startup_shortcut();
             }
         });
 }

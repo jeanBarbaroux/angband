@@ -1,1 +1,1 @@
-{}
+{"default":{"identifier":"default","description":"Fenêtre de réglages : commandes de l'appli et événements du moteur","local":true,"windows":["settings"],"permissions":["core:default"]}}

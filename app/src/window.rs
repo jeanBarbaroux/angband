@@ -1,0 +1,208 @@
+//! Fenêtre de réglages : ouverture, événements et commandes appelées par l'interface.
+
+use std::path::Path;
+use std::thread;
+
+use potard_core::config::{Config, ANALOG_COUNT};
+use potard_core::engine::EngineInput;
+use potard_core::govee::{GoveeAct, Look};
+use potard_core::govee_import::{convert_actions, govee_control_dir};
+use potard_core::legacy::{import_legacy, legacy_save_path};
+use potard_net::browser::BrowserStatus;
+use potard_win::audio::{self, Flow};
+use serde::Serialize;
+use tauri::ipc::Invoke;
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, Wry};
+use tauri_plugin_autostart::ManagerExt;
+
+use crate::{extension, govee_setup, set_autostart, AppState};
+
+const LABEL: &str = "settings";
+
+/// Affiche la fenêtre, en la créant si elle est fermée.
+pub fn open(app: &AppHandle) {
+    let app = app.clone();
+    // Sous Windows, créer une fenêtre depuis un gestionnaire d'événement bloque l'appli.
+    thread::spawn(move || {
+        if let Some(w) = app.get_webview_window(LABEL) {
+            let _ = w.unminimize();
+            let _ = w.set_focus();
+            return;
+        }
+        let built = WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::App("index.html".into()))
+            .title("Potard")
+            .inner_size(1080.0, 760.0)
+            .min_inner_size(820.0, 560.0)
+            .build();
+        if let Err(e) = built {
+            tracing::error!("fenêtre de réglages : {e}");
+        }
+    });
+}
+
+/// Envoie un événement à la fenêtre, si elle est ouverte.
+pub fn emit(app: &AppHandle, event: &str, payload: impl Serialize + Clone) {
+    if let Some(w) = app.get_webview_window(LABEL) {
+        let _ = w.emit(event, payload);
+    }
+}
+
+pub fn handler() -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![
+        get_state,
+        list_audio,
+        set_config,
+        switch_profile,
+        autostart,
+        govee_scan,
+        govee_identify,
+        govee_try,
+        import_official,
+        import_govee,
+        export_extension,
+    ]
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UiState {
+    config: Config,
+    connected: Option<String>,
+    positions: [Option<u8>; ANALOG_COUNT],
+    browser: BrowserStatus,
+    obs_connected: bool,
+    autostart: bool,
+    has_official: bool,
+    has_govee_control: bool,
+    version: &'static str,
+}
+
+#[tauri::command]
+fn get_state(app: AppHandle, state: State<AppState>) -> UiState {
+    let s = state.shared.lock().unwrap();
+    UiState {
+        config: s.config.clone(),
+        connected: s.connected.clone(),
+        positions: s.positions,
+        browser: state.services.browser.status(),
+        obs_connected: state.services.obs.connected(),
+        autostart: app.autolaunch().is_enabled().unwrap_or(false),
+        has_official: legacy_save_path().exists(),
+        has_govee_control: govee_control_dir().is_dir(),
+        version: potard_core::version(),
+    }
+}
+
+#[derive(Serialize)]
+struct UiDevice {
+    id: String,
+    name: String,
+    input: bool,
+}
+
+#[derive(Serialize)]
+struct UiAudio {
+    apps: Vec<String>,
+    devices: Vec<UiDevice>,
+}
+
+#[tauri::command(async)]
+fn list_audio() -> UiAudio {
+    UiAudio {
+        apps: audio::list_apps(),
+        devices: audio::list_devices()
+            .into_iter()
+            .map(|d| UiDevice {
+                id: d.id,
+                name: d.name,
+                input: d.flow == Flow::Capture,
+            })
+            .collect(),
+    }
+}
+
+fn send(state: &State<AppState>, input: EngineInput) {
+    let _ = state.engine.send(input);
+}
+
+#[tauri::command]
+fn set_config(state: State<AppState>, config: Config) {
+    send(&state, EngineInput::ConfigReplaced(config));
+}
+
+#[tauri::command]
+fn switch_profile(state: State<AppState>, name: String) {
+    send(&state, EngineInput::SwitchProfile(name));
+}
+
+#[tauri::command]
+fn autostart(app: AppHandle, on: bool) -> bool {
+    set_autostart(&app, on);
+    app.autolaunch().is_enabled().unwrap_or(false)
+}
+
+#[tauri::command]
+fn govee_scan(state: State<AppState>) {
+    state.services.govee.scan();
+}
+
+#[tauri::command]
+fn govee_identify(state: State<AppState>) {
+    state.services.govee.identify();
+}
+
+/// Essaie un état sur une cible, sans rien enregistrer.
+#[tauri::command]
+fn govee_try(state: State<AppState>, target: String, look: Look) -> Result<(), String> {
+    let cmd = {
+        let s = state.shared.lock().unwrap();
+        s.config
+            .govee
+            .command(&target, GoveeAct::Set(look))
+            .map_err(|e| format!("Introuvable : {e}"))?
+    };
+    state.services.govee.send(cmd);
+    Ok(())
+}
+
+/// Reprend profils, OBS et Voicemeeter de l'officiel ; le reste de la config est gardé.
+#[tauri::command(async)]
+fn import_official(state: State<AppState>) -> Result<Vec<String>, String> {
+    let text = std::fs::read_to_string(legacy_save_path()).map_err(|e| e.to_string())?;
+    let (imported, warnings) = import_legacy(&text).map_err(|e| e.to_string())?;
+    let mut cfg = state.shared.lock().unwrap().config.clone();
+    cfg.devices = imported.devices;
+    cfg.settings.obs = imported.settings.obs;
+    cfg.settings.voicemeeter = imported.settings.voicemeeter;
+    convert_actions(&mut cfg);
+    send(&state, EngineInput::ConfigReplaced(cfg));
+    Ok(warnings
+        .into_iter()
+        .map(|w| format!("{}, {} : {}", w.profile, w.control, w.message))
+        .collect())
+}
+
+#[tauri::command(async)]
+fn import_govee(state: State<AppState>) -> Result<Vec<String>, String> {
+    let mut cfg = state.shared.lock().unwrap().config.clone();
+    let report = govee_setup::import(&mut cfg, &govee_control_dir());
+    govee_setup::log(&report);
+    if report.lights == 0 {
+        return Err(format!(
+            "Aucune ampoule comprise dans devices.json. {}",
+            report.warnings.join(" ; ")
+        ));
+    }
+    send(&state, EngineInput::ConfigReplaced(cfg));
+    let left = report.conversion.left.iter().map(|l| format!("Non convertie : {l}"));
+    Ok(report.warnings.iter().cloned().chain(left).collect())
+}
+
+/// Écrit l'extension et montre son dossier.
+#[tauri::command(async)]
+fn export_extension() -> Result<String, String> {
+    let path = extension::export()?;
+    let dir = path.parent().unwrap_or(Path::new(".")).to_string_lossy().into_owned();
+    potard_win::process::run(&dir).map_err(|e| e.to_string())?;
+    Ok(path.display().to_string())
+}

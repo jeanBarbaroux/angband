@@ -1,0 +1,88 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import * as m from "../ui/model.js";
+
+function config() {
+  const a = m.emptyProfile("A");
+  const b = m.emptyProfile("B");
+  a.buttons[0] = { type: "profile", name: "B" };
+  a.buttons[1] = { type: "govee", target: "*", op: { kind: "scene", name: "Nuit" } };
+  a.analog[5] = { type: "goveeBrightness", target: "cheminee" };
+  return {
+    devices: { S: { displayName: "x", currentProfile: "B", profiles: [a, b] } },
+    govee: {
+      lights: [{ id: "1", name: "Cheminée" }, { id: "2", name: "Cuisine" }],
+      groups: { Salon: ["cheminée", "Cuisine"] },
+      presets: [],
+      presetCycle: [],
+      scenes: [
+        { name: "Nuit", entries: [{ target: "Cheminée", look: { on: false } }] },
+        { name: "Jour", entries: [] },
+      ],
+      sceneCycle: ["Nuit", "Jour"],
+      currentScene: "Nuit",
+      currentPresets: { Cheminée: "x" },
+    },
+  };
+}
+
+test("renommer un profil suit les boutons et le profil courant", () => {
+  const d = config().devices.S;
+  assert.ok(m.renameProfile(d, "B", " Salon "));
+  assert.equal(d.profiles[0].buttons[0].name, "Salon");
+  assert.equal(d.currentProfile, "Salon");
+  assert.ok(!m.renameProfile(d, "A", "Salon"));
+  assert.ok(!m.renameProfile(d, "A", " "));
+});
+
+test("supprimer un profil nettoie les boutons, jamais le dernier", () => {
+  const d = config().devices.S;
+  assert.ok(m.deleteProfile(d, "B"));
+  assert.equal(d.profiles[0].buttons[0], null);
+  assert.equal(d.currentProfile, "A");
+  assert.ok(!m.deleteProfile(d, "A"));
+});
+
+test("dupliquer donne une copie indépendante au nom libre", () => {
+  const d = config().devices.S;
+  assert.equal(m.duplicateProfile(d, "A"), "A (copie)");
+  assert.equal(m.duplicateProfile(d, "A"), "A (copie) 2");
+  d.profiles[1].buttons[0].name = "Z";
+  assert.equal(d.profiles[0].buttons[0].name, "B");
+});
+
+test("renommer une ampoule suit groupes, scènes et actions", () => {
+  const c = config();
+  assert.ok(m.renameLight(c, "Cheminée", "Âtre"));
+  assert.deepEqual(c.govee.groups.Salon, ["Âtre", "Cuisine"]);
+  assert.equal(c.govee.scenes[0].entries[0].target, "Âtre");
+  assert.equal(c.devices.S.profiles[0].analog[5].target, "Âtre");
+  assert.deepEqual(c.govee.currentPresets, { Âtre: "x" });
+  assert.ok(!m.renameLight(c, "Âtre", "salon"), "nom déjà pris par un groupe");
+});
+
+test("renommer une scène suit le cycle et les boutons", () => {
+  const c = config();
+  assert.ok(m.renameLook(c, "scenes", "Nuit", "Soir"));
+  assert.deepEqual(c.govee.sceneCycle, ["Soir", "Jour"]);
+  assert.equal(c.govee.currentScene, "Soir");
+  assert.equal(c.devices.S.profiles[0].buttons[1].op.name, "Soir");
+});
+
+test("cycle : vide = tout, puis exclusions et ordre", () => {
+  const g = config().govee;
+  g.sceneCycle = [];
+  assert.ok(m.inCycle(g, "scenes", "Jour"));
+  m.toggleCycle(g, "scenes", "Jour");
+  assert.deepEqual(g.sceneCycle, ["Nuit"]);
+  m.toggleCycle(g, "scenes", "Jour");
+  m.moveLook(g, "scenes", "Jour", -1);
+  assert.deepEqual(g.sceneCycle, ["Jour", "Nuit"]);
+});
+
+test("dégradé selon la position", () => {
+  const light = { mode: "volumeGradient", from: "#000000", to: "#ff8000" };
+  assert.equal(m.shownColor(light, 255), "#ff8000");
+  assert.equal(m.shownColor(light, null), "#000000");
+  assert.equal(m.shownColor({ mode: "static", color: "#123456" }, 9), "#123456");
+});
