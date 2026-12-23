@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <title>Potard</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <p id="status" role="status"></p>
+    <button id="allow" type="button" hidden>Autoriser l'accès aux sites</button>
+    <form id="form">
+      <label>Jeton (réglages de Potard, onglet Navigateur)<input id="token" autocomplete="off" spellcheck="false" /></label>
+      <label>Port<input id="port" type="number" min="1" max="65535" /></label>
+      <button>Enregistrer</button>
+    </form>
+    <p id="playing"></p>
+    <script src="popup.js"></script>
+  </body>
+</html>

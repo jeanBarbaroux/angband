@@ -1,0 +1,23 @@
+# Signe l'extension Firefox en mode non listé. À lancer à la main, une fois les secrets
+# AMO_JWT_ISSUER et AMO_JWT_SECRET ajoutés au dépôt. Chaque signature demande un numéro de version neuf.
+name: Signer l'extension
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npx --yes web-ext@8 sign --source-dir extension --ignore-files "tests/**" --channel unlisted --artifacts-dir signed
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
+          WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: potard-firefox
+          path: signed/*.xpi

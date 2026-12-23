@@ -1,0 +1,8 @@
+:root { color-scheme: light dark; }
+body { width: 280px; margin: 14px; font: 14px system-ui, sans-serif; }
+p { margin: 0 0 12px; }
+form { display: grid; gap: 10px; }
+label { display: grid; gap: 4px; }
+input, button { font: inherit; padding: 6px 8px; }
+#allow { margin-bottom: 12px; width: 100%; }
+#playing { margin: 12px 0 0; }

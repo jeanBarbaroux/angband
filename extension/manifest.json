@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "Potard — volume par site",
+  "version": "0.1.0",
+  "description": "Règle le volume de chaque site avec une PCPanel, via le logiciel Potard.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "volume-par-site@potard.app",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": { "required": ["none"] }
+    }
+  },
+  "icons": { "32": "icons/32.png", "128": "icons/128.png" },
+  "permissions": ["storage", "alarms"],
+  "host_permissions": ["<all_urls>"],
+  "content_security_policy": { "extension_pages": "script-src 'self'; object-src 'none'" },
+  "background": { "scripts": ["sites.js", "background.js"] },
+  "action": { "default_popup": "popup.html", "default_title": "Potard", "default_icon": "icons/32.png" },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["page.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true,
+      "world": "MAIN"
+    },
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true
+    }
+  ]
+}
