@@ -5,7 +5,6 @@ import * as k from "./keys.js";
 import * as m from "./model.js";
 
 const BEPO = "0002040C";
-const RELEASES = "https://github.com/jeanBarbaroux/angband/actions";
 
 export function keyboardTab(app) {
   const { edit, draw, toast, invoke, pressed, checkRow, suggest } = app;
@@ -617,6 +616,13 @@ export function keyboardTab(app) {
   }
 
   function installDetail() {
+    const get = button("Télécharger le firmware", () => {
+      get.disabled = true;
+      invoke("download_firmware")
+        .then((path) => toast(`Firmware enregistré : ${path}`))
+        .catch(toast)
+        .finally(() => (get.disabled = false));
+    }, "main");
     return [
       head("Installer le firmware"),
       section(
@@ -626,8 +632,8 @@ export function keyboardTab(app) {
           "ol",
           null,
           h("li", null, "Dans Oryx, télécharge ton firmware actuel et garde-le : il permet de revenir en arrière."),
-          h("li", null, "Récupère ", h("code", null, "angband-moonlander.bin"), " sur GitHub : ", h("code", null, RELEASES), ", workflow Firmware Moonlander."),
-          h("li", null, "Dans Keymapp, choisis ce fichier, puis appuie avec un trombone sur le bouton de réinitialisation du clavier."),
+          h("li", null, h("div.inline", null, "Télécharge le firmware d'Angband.", status().state !== "revB" && get)),
+          h("li", null, "Dans Keymapp, choisis ", h("code", null, "angband-moonlander.bin"), ", dans tes téléchargements, puis appuie avec un trombone sur le bouton de réinitialisation du clavier."),
           h("li", null, "Rebranche le clavier. La diode Moonlander, en haut à droite, passe au vert."),
         ),
         h("p.hint", null, "Seule la révision A convient. Angband la reconnaît quand le clavier est branché ; attends sa réponse avant de flasher."),
