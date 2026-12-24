@@ -87,7 +87,7 @@ test("dégradé selon la position", () => {
   assert.equal(m.shownColor({ mode: "static", color: "#123456" }, 9), "#123456");
 });
 
-test("la bande dit ce que fait chaque commande", () => {
+test("le texte sous chaque commande dit ce qu'elle fait", () => {
   assert.equal(m.describe(null), "");
   assert.equal(m.describe({ type: "appVolume", apps: ["firefox.exe"], device: null }), "Firefox");
   assert.equal(m.describe({ type: "siteVolume", site: "" }), "À compléter");

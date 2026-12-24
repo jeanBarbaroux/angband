@@ -160,11 +160,11 @@ document.addEventListener("click", (e) => {
 
 const deviceName = (id) => audio.devices.find((d) => d.id === id)?.name ?? "Périphérique absent";
 
-function tape(i) {
+function caption(i) {
   const turn = m.describe(profile().analog[i], deviceName);
   const press = i < m.KNOBS ? m.describe(profile().buttons[i], deviceName) : "";
-  if (!turn && !press) return h("span.tape.blank");
-  return h("span.tape", null, turn && h("span", null, turn), press && h("small", null, `clic : ${press}`));
+  if (!turn && !press) return h("span.caption");
+  return h("span.caption", null, turn && h("span", null, turn), press && h("small", null, `clic : ${press}`));
 }
 
 /** Position et couleurs, sans reconstruire la commande. */
@@ -194,8 +194,8 @@ function part(what, label, cls, ...children) {
 function control(i) {
   const shape =
     i < m.KNOBS ? [h("span.ring", null, h("i"))] : [h("span.mark"), h("span.slot", null, h("i"))];
-  const strip = tape(i);
-  const el = part(i, `${m.controlName(i)}, ${strip.textContent || "aucune action"}`, "", ...shape, strip);
+  const below = caption(i);
+  const el = part(i, `${m.controlName(i)}, ${below.textContent || "aucune action"}`, "", ...shape, below);
   paint(el, i);
   return el;
 }
@@ -699,7 +699,7 @@ function sceneDetail(scene) {
           ...lookEditor(() => entries()[i].look),
           h("div.under", null, button("Retirer", () => edit(() => entries().splice(i, 1), true))),
         );
-        box.style.setProperty("--c", m.lookColor(e.look) ?? "#15181a");
+        box.style.setProperty("--c", m.lookColor(e.look) ?? "var(--edge)");
         return box;
       }),
       button("Ajouter des ampoules", () => edit(() => entries().push({ target: m.ALL_LIGHTS, look: { color: "#ff8000" } }), true)),
@@ -934,7 +934,8 @@ function draw() {
 let stale = false;
 function drawSoon() {
   const el = document.activeElement;
-  if (el?.matches?.("input:not([type=checkbox]), select")) stale = true;
+  // Une liste déroulée donne le focus à ses options.
+  if (el?.matches?.("input:not([type=checkbox]), select, option")) stale = true;
   else draw();
 }
 document.addEventListener("focusout", () => {

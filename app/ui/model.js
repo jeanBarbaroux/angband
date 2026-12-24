@@ -315,7 +315,7 @@ const LABEL = {
   keyboardProfile: (a) => a.name,
 };
 
-/** Texte court pour la bande ; « À compléter » si l'action n'a pas encore sa cible. */
+/** Texte court écrit sous la commande ; « À compléter » si l'action n'a pas encore sa cible. */
 export function describe(action, deviceName = () => "Périphérique") {
   if (!action) return "";
   return LABEL[action.type](action, deviceName).trim() || "À compléter";
