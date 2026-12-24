@@ -1,6 +1,6 @@
-# Potard — conception
+# Angband — conception
 
-*22 décembre 2026. « Potard » est un nom de travail (décision de Claude), on peut le changer.*
+*22 décembre 2026. Le projet s'appelait « Potard » jusqu'au 23 décembre 2026.*
 
 ## Pourquoi
 
@@ -33,7 +33,7 @@ Ce n'est **pas** un fork : ni de l'officiel, ni de l'édition communautaire `nvd
 
 - Matériel : PCPanel Pro (HID USB) — 5 potards cliquables, 4 sliders, LEDs RGB (potards, sliders, étiquettes de sliders, logo).
 - Windows 11 ; WebView2 présent (utilisé par Tauri).
-- L'officiel et Potard ne doivent pas tourner en même temps (les deux réagiraient aux commandes). Au premier lancement, Potard détecte l'officiel (processus `PCPanel.exe`, démarrage automatique) et propose de le désactiver — sans le désinstaller.
+- L'officiel et Angband ne doivent pas tourner en même temps (les deux réagiraient aux commandes). Au premier lancement, Angband détecte l'officiel (processus `PCPanel.exe`, démarrage automatique) et propose de le désactiver — sans le désinstaller.
 - Firefox release n'installe durablement que des extensions signées : l'extension est signée par Mozilla en mode **non listé** (AMO « self-distribution », gratuit).
 - Licence : **GPL-3.0** (décision de Claude) — cohérent avec l'écosystème et évite toute ambiguïté vu qu'on lit du code GPL pour comprendre le protocole.
 
@@ -90,7 +90,7 @@ Identifiants entre parenthèses = type dans `save.json` officiel.
 - **Actions analogiques** : luminosité d'une ampoule ou d'un groupe (0 = éteint).
 - **Actions bouton** : allumer / éteindre / basculer, luminosité +/-, couleur, température, preset, cycle de presets, scène, scène suivante / précédente.
 - **Import** : `GoveeControl\devices.json` (ampoules et noms) et `config.json` (groupes, presets, cycle, scènes, `sceneCycle`, `sceneGroup`). Les commandes `wscript.exe …\govee.vbs <args>` de `save.json` sont converties en actions Govee natives ; les `app_volume` sur `Govee-<nom>.exe` deviennent « luminosité Govee <nom> ».
-- Après import, Potard indique que les variateurs et `start-all.vbs` (dossier Démarrage) ne sont plus utiles, et propose de retirer `start-all.vbs` du démarrage. Il ne supprime rien d'autre.
+- Après import, Angband indique que les variateurs et `start-all.vbs` (dossier Démarrage) ne sont plus utiles, et propose de retirer `start-all.vbs` du démarrage. Il ne supprime rien d'autre.
 - Le throttling compte : un slider qui bouge envoie au plus une commande toutes les ~50 ms par ampoule, la dernière valeur étant toujours envoyée.
 
 ### Volume par site
@@ -104,7 +104,7 @@ Identifiants entre parenthèses = type dans `save.json` officiel.
 - **Volume par site × volume Firefox** : les deux se multiplient (c'est le comportement naturel : volume Windows de la session Firefox × volume de l'élément dans la page). Toutes les fenêtres et tous les onglets du site suivent.
 - **État Govee** : `GoveeControl\state.json` est importé aussi (scène courante, position des cycles, instantané pour identifier/restaurer), pour que scène+/scène- reprennent là où elles en sont.
 - **Fonctions non utilisées par Jean** (OBS, Voicemeeter, raccourci clavier, fermer un programme, périphérique par défaut) : implémentées et couvertes par des tests unitaires ; pas de vérification de bout en bout avec OBS/Voicemeeter installés en v1.
-- **Tests matériel** : le plan prévoit des points d'étape où Jean bouge les commandes de sa PCPanel ; en dehors, développement avec entrées simulées. Réactiver l'officiel doit rester trivial (Potard le désactive seulement au démarrage, réversible depuis ses réglages).
+- **Tests matériel** : le plan prévoit des points d'étape où Jean bouge les commandes de sa PCPanel ; en dehors, développement avec entrées simulées. Réactiver l'officiel doit rester trivial (Angband le désactive seulement au démarrage, réversible depuis ses réglages).
 
 ## Décisions de Jean (après relecture)
 
@@ -115,7 +115,7 @@ Identifiants entre parenthèses = type dans `save.json` officiel.
 
 ## Format de config
 
-Config propre à Potard dans `%APPDATA%\Potard\config.json` (format versionné, lisible). L'import de `save.json` et de GoveeControl produit cette config ; les fichiers d'origine ne sont jamais modifiés.
+Config propre à Angband dans `%APPDATA%\Angband\config.json` (format versionné, lisible). L'import de `save.json` et de GoveeControl produit cette config ; les fichiers d'origine ne sont jamais modifiés.
 
 ## Laissé au builder
 

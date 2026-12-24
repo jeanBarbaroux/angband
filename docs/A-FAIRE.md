@@ -2,7 +2,7 @@
 
 *Mis à jour le 23 décembre 2026.*
 
-Conception complète : [`docs/superpowers/specs/2026-12-22-potard-design.md`](superpowers/specs/2026-12-22-potard-design.md).
+Conception complète : [`docs/superpowers/specs/2026-12-22-angband-design.md`](superpowers/specs/2026-12-22-angband-design.md).
 
 ## État actuel
 

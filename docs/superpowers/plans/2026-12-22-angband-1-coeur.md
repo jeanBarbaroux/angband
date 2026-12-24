@@ -1,17 +1,17 @@
-﻿# Potard — Plan 1 : le cœur (PCPanel Pro, son, profils, éclairage, import)
+﻿# Angband — Plan 1 : le cœur (PCPanel Pro, son, profils, éclairage, import)
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Une appli Windows dans la zone de notification qui remplace le logiciel PCPanel officiel pour la PCPanel Pro : elle importe `save.json` et exécute toutes les actions son / boutons / profils / éclairage de l'officiel 2.2.
 
-**Architecture:** Workspace Cargo. Logique pure et testable dans `potard-core` (config, import, calculs, moteur) et `potard-hid` (encodage/décodage du protocole) ; tout ce qui touche Windows dans `potard-win` derrière le trait `Backend` du cœur ; l'appli Tauri 2 (`app/`) ne fait que câbler, sans fenêtre dans ce plan.
+**Architecture:** Workspace Cargo. Logique pure et testable dans `angband-core` (config, import, calculs, moteur) et `angband-hid` (encodage/décodage du protocole) ; tout ce qui touche Windows dans `angband-win` derrière le trait `Backend` du cœur ; l'appli Tauri 2 (`app/`) ne fait que câbler, sans fenêtre dans ce plan.
 
 **Tech Stack:** Rust stable (MSVC), Tauri 2 (tray, `tauri-plugin-autostart`, `tauri-plugin-dialog`), `hidapi`, `windows` (WASAPI, SendInput, processus), `serde`/`serde_json`, `tracing`, `crossbeam-channel`.
 
-**Spec:** `docs/superpowers/specs/2026-12-22-potard-design.md`
+**Spec:** `docs/superpowers/specs/2026-12-22-angband-design.md`
 
 **Découpage du projet** (un plan par partie, chacune utilisable seule) :
-1. **Ce plan** — le cœur. À la fin, Potard remplace l'officiel ; les variateurs Govee actuels continuent de marcher (ce sont des `app_volume` et des `shortcut`).
+1. **Ce plan** — le cœur. À la fin, Angband remplace l'officiel ; les variateurs Govee actuels continuent de marcher (ce sont des `app_volume` et des `shortcut`).
 2. Govee natif (+ import GoveeControl, règle « premier mouvement »).
 3. Fenêtre de réglages (Tauri, schéma de la Pro).
 4. Volume par site (extension Firefox + pont local).
@@ -23,7 +23,7 @@
 - 9 commandes analogiques : index 0–4 = potards, 5–8 = sliders. 5 boutons : index 0–4 = clic des potards.
 - Valeurs analogiques brutes 0–255.
 - Windows 11, aucun droit administrateur à l'exécution.
-- L'import **lit** `%LOCALAPPDATA%\PCPanel Software\save.json`, ne l'écrit jamais. Config Potard : `%APPDATA%\Potard\config.json`.
+- L'import **lit** `%LOCALAPPDATA%\PCPanel Software\save.json`, ne l'écrit jamais. Config Angband : `%APPDATA%\Angband\config.json`.
 - Latence slider → volume < 30 ms ; ~0 % CPU au repos.
 - Audio : la position physique s'applique immédiatement au lancement et au changement de profil.
 - Licence GPL-3.0. Aucun code copié depuis `nvdweem/PCPanel` ou `pcpanel-revive` (lecture pour le protocole uniquement).
@@ -33,7 +33,7 @@
 
 ## Review Focus
 
-1. **PCPanel débranchée/rebranchée ou PC sorti de veille** : Potard la retrouve seul (scan toutes les 2 s), renvoie init + éclairage, sans redémarrage. → test `device::tests::reconnect_state_machine` (Task 6).
+1. **PCPanel débranchée/rebranchée ou PC sorti de veille** : Angband la retrouve seul (scan toutes les 2 s), renvoie init + éclairage, sans redémarrage. → test `device::tests::reconnect_state_machine` (Task 6).
 2. **Appli cible absente puis lancée plus tard** (Spotify fermé au démarrage) : pas d'erreur en boucle ; le slider agit dès que l'appli joue. Les sessions audio sont résolues à chaque application de volume, jamais mises en cache. → test `engine::tests::missing_target_is_silent_and_retried` (Task 7) + vérif manuelle Task 10.
 3. **Slider bougé très vite** : pas de retard qui s'accumule ; seule la dernière valeur par commande est appliquée quand la file déborde. → test `engine::tests::coalesces_analog_bursts` (Task 7).
 4. **`save.json` avec entrées bizarres** (tableaux de `null`, chaînes vides, type inconnu, profil manquant, champs absents) : l'import réussit, l'entrée devient « aucune action » et est journalisée. → test `legacy::tests::tolerates_odd_entries` (Task 3).
@@ -59,13 +59,13 @@ Expected : versions affichées, `tauri-cli 2.x`.
 ### Task 1: Workspace, repo GitHub, CI
 
 **Files:**
-- Create: `Cargo.toml` (workspace : `crates/potard-core`, `crates/potard-hid`, `crates/potard-win`, `app`)
-- Create: `crates/*/Cargo.toml`, `crates/*/src/lib.rs`, `app/` (crate `potard-app`) (via `cargo tauri init`, sans fenêtre : `app.windows = []` dans `tauri.conf.json`, identifier `app.potard.desktop`)
+- Create: `Cargo.toml` (workspace : `crates/angband-core`, `crates/angband-hid`, `crates/angband-win`, `app`)
+- Create: `crates/*/Cargo.toml`, `crates/*/src/lib.rs`, `app/` (crate `angband-app`) (via `cargo tauri init`, sans fenêtre : `app.windows = []` dans `tauri.conf.json`, identifier `app.angband.desktop`)
 - Create: `README.md`, `LICENSE` (GPL-3.0 texte officiel), `.gitignore` (`target/`, `node_modules/`), `rustfmt.toml` (`max_width = 120`)
 - Create: `.github/workflows/ci.yml`
-- Modify: `docs/superpowers/specs/2026-12-22-potard-design.md` (retirer le numéro de série)
+- Modify: `docs/superpowers/specs/2026-12-22-angband-design.md` (retirer le numéro de série)
 
-- [ ] **Step 1: Créer le workspace et un test fumée** `potard_core::version() -> &'static str` renvoyant `env!("CARGO_PKG_VERSION")`, test `version_is_set` (`assert!(!version().is_empty())`).
+- [ ] **Step 1: Créer le workspace et un test fumée** `angband_core::version() -> &'static str` renvoyant `env!("CARGO_PKG_VERSION")`, test `version_is_set` (`assert!(!version().is_empty())`).
 - [ ] **Step 2: Vérifier** — Run: `cargo test --workspace` → PASS ; `cargo clippy --workspace -- -D warnings` → aucun avertissement.
 - [ ] **Step 3: CI** — `ci.yml` sur `windows-latest`, push + PR : `cargo fmt --check`, `cargo clippy --workspace -- -D warnings`, `cargo test --workspace`.
 - [ ] **Step 4: README** — en français : ce que c'est, statut (« en développement »), la mention de non-affiliation, licence.
@@ -73,7 +73,7 @@ Expected : versions affichées, `tauri-cli 2.x`.
 
 ```bash
 git add -A && git commit -m "chore: workspace Rust, CI, licence"
-gh repo create jeanBarbaroux/potard --public --source . --push --description "Logiciel libre en Rust pour la PCPanel Pro (remplace le logiciel officiel)"
+gh repo create jeanBarbaroux/angband --public --source . --push --description "Logiciel libre en Rust pour la PCPanel Pro (remplace le logiciel officiel)"
 ```
 Expected : URL du repo affichée ; l'onglet Actions montre la CI verte (`gh run watch`).
 
@@ -82,7 +82,7 @@ Expected : URL du repo affichée ; l'onglet Actions montre la CI verte (`gh run 
 ### Task 2: Modèle de config et persistance
 
 **Files:**
-- Create: `crates/potard-core/src/config.rs`, `crates/potard-core/src/config/store.rs`
+- Create: `crates/angband-core/src/config.rs`, `crates/angband-core/src/config/store.rs`
 
 **Interfaces — Produces:**
 ```rust
@@ -106,16 +106,16 @@ pub enum LogoLight { Static(Rgb), Rainbow { brightness: u8, speed: u8 }, Breath 
 pub struct Rgb(pub u8, pub u8, pub u8);  // serde : "#rrggbb"
 impl DeviceConfig { pub fn profile(&self, name: &str) -> Option<&Profile>; pub fn current(&self) -> Option<&Profile> }
 // store.rs
-pub fn config_path() -> PathBuf;                       // %APPDATA%\Potard\config.json
+pub fn config_path() -> PathBuf;                       // %APPDATA%\Angband\config.json
 pub fn load(path: &Path) -> Result<Option<Config>, ConfigError>;   // Ok(None) si absent
 pub fn save(path: &Path, cfg: &Config) -> Result<(), ConfigError>; // écriture atomique : .tmp puis rename
 ```
 Tous les types : `Serialize, Deserialize, Clone, Debug, PartialEq`, `#[serde(rename_all = "camelCase")]`, enums en `#[serde(tag = "type")]`. Erreurs : `thiserror`.
 
 - [ ] **Step 1: Tests** dans `store.rs` : `roundtrip_preserves_config` (save puis load dans un `tempfile::TempDir` → égal), `missing_file_is_none`, `save_is_atomic` (après save, aucun `config.json.tmp` restant), `rgb_serializes_as_hex` (`Rgb(255,128,0)` ↔ `"#ff8000"`, parse aussi `"#FF8000"`).
-- [ ] **Step 2:** `cargo test -p potard-core config` → FAIL (types absents).
+- [ ] **Step 2:** `cargo test -p angband-core config` → FAIL (types absents).
 - [ ] **Step 3:** Implémenter les types et `store.rs`.
-- [ ] **Step 4:** `cargo test -p potard-core config` → PASS.
+- [ ] **Step 4:** `cargo test -p angband-core config` → PASS.
 - [ ] **Step 5:** Commit `feat(core): modèle de config et persistance`.
 
 ---
@@ -123,9 +123,9 @@ Tous les types : `Serialize, Deserialize, Clone, Debug, PartialEq`, `#[serde(ren
 ### Task 3: Import de `save.json` (format officiel 2.2)
 
 **Files:**
-- Create: `crates/potard-core/src/legacy.rs`
-- Create: `crates/potard-core/tests/fixtures/save-jean.json` (copie de `%LOCALAPPDATA%\PCPanel Software\save.json`, anonymisée selon les contraintes globales)
-- Test: `crates/potard-core/tests/legacy_import.rs`
+- Create: `crates/angband-core/src/legacy.rs`
+- Create: `crates/angband-core/tests/fixtures/save-jean.json` (copie de `%LOCALAPPDATA%\PCPanel Software\save.json`, anonymisée selon les contraintes globales)
+- Test: `crates/angband-core/tests/legacy_import.rs`
 
 **Interfaces:**
 - Consumes: types de Task 2.
@@ -164,9 +164,9 @@ Correspondance (d = tableau, chaîne vide ⇒ absent) :
   - `settings_imported` : obs.port == 4455, obs.enabled == false, voicemeeter.path == `C:\Program Files (x86)\VB\Voicemeeter`.
   - `tolerates_odd_entries` (Review Focus 4) : JSON construit à la main avec `dialData` de 3 entrées dont `["weird"]`, `[]`, `null` ; `knobSettings` absent ; `lightingConfig` absent ; `logoConfig.color = "pas une couleur"` → `Ok`, une `ImportWarning` pour `weird`, valeurs par défaut ailleurs.
   - `every_legacy_type_maps` : un `buttonData`/`dialData` par type du tableau ci-dessus → variante attendue.
-- [ ] **Step 2:** `cargo test -p potard-core --test legacy_import` → FAIL.
+- [ ] **Step 2:** `cargo test -p angband-core --test legacy_import` → FAIL.
 - [ ] **Step 3:** Implémenter `import_legacy` (désérialiser en `serde_json::Value`, pas de structs strictes, pour la tolérance).
-- [ ] **Step 4:** `cargo test -p potard-core --test legacy_import` → PASS.
+- [ ] **Step 4:** `cargo test -p angband-core --test legacy_import` → PASS.
 - [ ] **Step 5:** Commit `feat(core): import de la config PCPanel officielle`.
 
 ---
@@ -174,7 +174,7 @@ Correspondance (d = tableau, chaîne vide ⇒ absent) :
 ### Task 4: Calcul des commandes (courbe, bornes) et anti-rebond
 
 **Files:**
-- Create: `crates/potard-core/src/control.rs`
+- Create: `crates/angband-core/src/control.rs`
 
 **Interfaces — Produces:**
 - `pub fn analog_level(raw: u8, s: &ControlSettings) -> f32` — 0.0..=1.0.
@@ -189,9 +189,9 @@ level = min_trim/100 + c * (max_trim/100 - min_trim/100)
 Anti-rebond : un appui (`pressed == true`) est accepté si aucun appui n'a été accepté sur ce bouton dans les `window_ms` précédentes (fenêtre bornée à 0..=200 ms) ; les relâchements renvoient toujours `false` (l'officiel 2.2 agit à l'appui).
 
 - [ ] **Step 1: Tests** : `linear_endpoints` (0→0.0, 255→1.0), `linear_mid` (128 → 0.502 ±0.001), `log_mid` (128, log → 0.0914 ±0.002), `log_endpoints` (0→0, 255→1), `trims` (min 20 / max 80 : 0→0.2, 255→0.8), `debounce_rejects_bounce` (appui t=0 accepté, t=30 ms refusé avec fenêtre 50, t=60 ms accepté), `debounce_ignores_release`, `debounce_window_clamped` (fenêtre 1000 traitée comme 200).
-- [ ] **Step 2:** `cargo test -p potard-core control` → FAIL.
+- [ ] **Step 2:** `cargo test -p angband-core control` → FAIL.
 - [ ] **Step 3:** Implémenter.
-- [ ] **Step 4:** `cargo test -p potard-core control` → PASS.
+- [ ] **Step 4:** `cargo test -p angband-core control` → PASS.
 - [ ] **Step 5:** Commit `feat(core): courbes, bornes et anti-rebond`.
 
 ---
@@ -199,11 +199,11 @@ Anti-rebond : un appui (`pressed == true`) est accepté si aucun appui n'a été
 ### Task 5: Encodage de l'éclairage Pro
 
 **Files:**
-- Create: `crates/potard-core/src/lighting_pro.rs` (dans le cœur, car il dépend de `Lighting` ; `potard-hid` ne connaît que `Packet`)
+- Create: `crates/angband-core/src/lighting_pro.rs` (dans le cœur, car il dépend de `Lighting` ; `angband-hid` ne connaît que `Packet`)
 
 **Interfaces:**
 - Consumes: `Lighting` et types associés (Task 2).
-- Produces: `pub fn encode_pro(l: &Lighting) -> Vec<Packet>` (`potard_core::lighting_pro`). `potard-hid` expose `pub type Packet = [u8; 64];` et `pub fn init_packet() -> Packet` (= `[0x01, 0, …]`), créés dans cette tâche dans `crates/potard-hid/src/lib.rs`.
+- Produces: `pub fn encode_pro(l: &Lighting) -> Vec<Packet>` (`angband_core::lighting_pro`). `angband-hid` expose `pub type Packet = [u8; 64];` et `pub fn init_packet() -> Packet` (= `[0x01, 0, …]`), créés dans cette tâche dans `crates/angband-hid/src/lib.rs`.
 
 Octets (zéros en fin de paquet ; couleurs brutes, sans mise à l'échelle) :
 - `AllColor` → 1 paquet `05 04 02 r g b`
@@ -217,9 +217,9 @@ Octets (zéros en fin de paquet ; couleurs brutes, sans mise à l'échelle) :
   4. logo `05 03` + Static `01 r g b` | Rainbow `02 FF brightness speed` | Breath `03 hue FF brightness speed`
 
 - [ ] **Step 1: Tests** : un test par forme ci-dessus avec le préfixe exact attendu, p. ex. `custom_knob_gradient` : knobs[3] = VolumeGradient(#000000,#ffffff) → paquet 0, octets `[2 + 3*7 .. 2 + 4*7]` == `02 00 00 00 FF FF FF` ; `custom_slider_volume_gradient` (#ff8000 → `03 FF 80 00 FF 80 00`) ; `custom_emits_four_packets_in_order` (octet 1 = `02, 01, 00, 03`) ; `all_wave_bytes` ; `logo_breath_bytes` ; `packets_are_64_bytes`.
-- [ ] **Step 2:** `cargo test -p potard-core lighting_pro` → FAIL.
+- [ ] **Step 2:** `cargo test -p angband-core lighting_pro` → FAIL.
 - [ ] **Step 3:** Implémenter.
-- [ ] **Step 4:** `cargo test -p potard-core lighting_pro` → PASS.
+- [ ] **Step 4:** `cargo test -p angband-core lighting_pro` → PASS.
 - [ ] **Step 5:** Commit `feat(core): encodage de l'éclairage Pro`.
 
 ---
@@ -227,7 +227,7 @@ Octets (zéros en fin de paquet ; couleurs brutes, sans mise à l'échelle) :
 ### Task 6: Décodage des entrées et transport HID
 
 **Files:**
-- Create: `crates/potard-hid/src/input.rs`, `crates/potard-hid/src/device.rs`
+- Create: `crates/angband-hid/src/input.rs`, `crates/angband-hid/src/device.rs`
 
 **Interfaces — Produces:**
 ```rust
@@ -243,9 +243,9 @@ impl PanelLink {
 Comportement : scan `hidapi` toutes les 2 s quand déconnecté ; à l'ouverture, émettre `Connected` (serial = chaîne de série HID), écrire `init_packet()` ; les entrées reçues dans les 500 ms suivant l'init sont `initial: true` (l'appareil renvoie alors la position de chaque commande) ; une erreur de lecture/écriture ⇒ `Disconnected` puis retour au scan. La machine à états (Disconnected → Opening → Connected → Disconnected) est une fonction pure `fn step(state, Observation) -> (state, Vec<Action>)` testable sans matériel.
 
 - [ ] **Step 1: Tests** : `decode_analog` (`[1,6,200,…]` → Analog{6,200}), `decode_button` (`[2,3,1]` → pressed, `[2,3,0]` → released), `decode_garbage_is_none` (`[9,…]`, `[]`), `reconnect_state_machine` (Review Focus 1 : séquence ouverture OK → erreur de lecture → `Disconnected` émis, retour au scan → réouverture → `Connected` + `init_packet` réécrit + éclairage demandé à nouveau), `initial_window` (entrée à t+100 ms → initial, à t+600 ms → non).
-- [ ] **Step 2:** `cargo test -p potard-hid` → FAIL.
+- [ ] **Step 2:** `cargo test -p angband-hid` → FAIL.
 - [ ] **Step 3:** Implémenter `input.rs`, la machine à états, puis le thread `hidapi` autour.
-- [ ] **Step 4:** `cargo test -p potard-hid` → PASS.
+- [ ] **Step 4:** `cargo test -p angband-hid` → PASS.
 - [ ] **Step 5:** Commit `feat(hid): décodage des entrées et lien USB avec reconnexion`.
 
 ---
@@ -253,10 +253,10 @@ Comportement : scan `hidapi` toutes les 2 s quand déconnecté ; à l'ouverture,
 ### Task 7: Moteur (dispatch, profils, coalescence)
 
 **Files:**
-- Create: `crates/potard-core/src/backend.rs`, `crates/potard-core/src/engine.rs`
+- Create: `crates/angband-core/src/backend.rs`, `crates/angband-core/src/engine.rs`
 
 **Interfaces:**
-- Consumes: Tasks 2, 4, 5 (`encode_pro`) ; `InputEvent`, `DeviceEvent`, `Packet` de `potard-hid` (dépendance à sens unique : `potard-core` → `potard-hid`, jamais l'inverse).
+- Consumes: Tasks 2, 4, 5 (`encode_pro`) ; `InputEvent`, `DeviceEvent`, `Packet` de `angband-hid` (dépendance à sens unique : `angband-core` → `angband-hid`, jamais l'inverse).
 - Produces:
 ```rust
 pub trait Backend: Send {
@@ -303,9 +303,9 @@ Règles :
   - `missing_target_is_silent_and_retried` (Review Focus 2 : backend renvoie `TargetNotFound` 3 fois puis Ok → 4 appels effectués, aucune panique).
   - `unknown_profile_is_ignored` (Review Focus 5).
   - `connected_sends_lighting`.
-- [ ] **Step 2:** `cargo test -p potard-core engine` → FAIL.
+- [ ] **Step 2:** `cargo test -p angband-core engine` → FAIL.
 - [ ] **Step 3:** Implémenter.
-- [ ] **Step 4:** `cargo test -p potard-core engine` → PASS.
+- [ ] **Step 4:** `cargo test -p angband-core engine` → PASS.
 - [ ] **Step 5:** Commit `feat(core): moteur d'actions et profils`.
 
 ---
@@ -313,7 +313,7 @@ Règles :
 ### Task 8: Backend Windows — audio
 
 **Files:**
-- Create: `crates/potard-win/src/audio.rs`, `crates/potard-win/src/policy_config.rs`, `crates/potard-win/src/focus.rs`
+- Create: `crates/angband-win/src/audio.rs`, `crates/angband-win/src/policy_config.rs`, `crates/angband-win/src/focus.rs`
 
 **Interfaces — Produces:** `pub struct WinAudio` avec les méthodes audio de `Backend` (même signatures, en `pub fn`) ; `pub fn list_devices() -> Vec<AudioDevice { id: String, name: String, flow: Flow /*Render|Capture*/ }>` (servira au plan 3) ; `pub fn foreground_exe() -> Option<String>`.
 
@@ -326,9 +326,9 @@ Choix fixés :
 - Défaut : interface COM non documentée `IPolicyConfig` (CLSID `870af99c-171d-4f9e-af0d-e63df40c2bc9`, IID `f8679f50-850a-41cf-9c72-430f290290c8`), `SetDefaultEndpoint(id, role)` pour les 3 rôles. Toggle = passe au suivant de la liste après le défaut actuel (ou au premier).
 
 - [ ] **Step 1: Tests** (ignorés en CI par `#[cfg_attr(not(feature = "hw"), ignore)]`, lancés en local avec `--features hw`) : `lists_default_render_device`, `foreground_exe_is_some`. Test pur non ignoré : `exe_match_is_case_insensitive` (`matches_exe("C:\\x\\Spotify.exe", "spotify.EXE")`).
-- [ ] **Step 2:** `cargo test -p potard-win` → FAIL.
+- [ ] **Step 2:** `cargo test -p angband-win` → FAIL.
 - [ ] **Step 3:** Implémenter.
-- [ ] **Step 4:** `cargo test -p potard-win` → PASS ; `cargo test -p potard-win --features hw -- --include-ignored` → PASS sur le PC de Jean.
+- [ ] **Step 4:** `cargo test -p angband-win` → PASS ; `cargo test -p angband-win --features hw -- --include-ignored` → PASS sur le PC de Jean.
 - [ ] **Step 5:** Commit `feat(win): contrôle audio Windows`.
 
 ---
@@ -336,7 +336,7 @@ Choix fixés :
 ### Task 9: Backend Windows — clavier, média, programmes, et assemblage
 
 **Files:**
-- Create: `crates/potard-win/src/input.rs`, `crates/potard-win/src/process.rs`, `crates/potard-win/src/backend.rs`
+- Create: `crates/angband-win/src/input.rs`, `crates/angband-win/src/process.rs`, `crates/angband-win/src/backend.rs`
 
 **Interfaces — Produces:** `pub fn parse_keys(s: &str) -> Result<Vec<VirtualKey>, KeyParseError>` ; `pub struct WinBackend { audio: WinAudio, lighting: Box<dyn FnMut(Vec<Packet>) + Send> }` implémentant `Backend` ; `pub fn WinBackend::new(lighting: impl FnMut(Vec<Packet>) + Send + 'static) -> Self`.
 
@@ -347,9 +347,9 @@ Choix fixés :
 - `end_program` : Focused ⇒ pid de `GetForegroundWindow` ; Named ⇒ tous les processus dont l'exe correspond (insensible à la casse) ; `TerminateProcess`.
 
 - [ ] **Step 1: Tests** purs : `parse_ctrl_shift_a`, `parse_with_spaces` (`"ctrl + alt + delete"`), `parse_function_key` (`"F13"`), `parse_rejects_unknown` (`"ctrl+banana"` → Err), `run_detects_existing_path` (fonction pure `classify_run(cmd, exists: impl Fn(&Path)->bool)` → `Shell` / `CommandLine`).
-- [ ] **Step 2:** `cargo test -p potard-win` → FAIL.
+- [ ] **Step 2:** `cargo test -p angband-win` → FAIL.
 - [ ] **Step 3:** Implémenter.
-- [ ] **Step 4:** `cargo test -p potard-win` → PASS.
+- [ ] **Step 4:** `cargo test -p angband-win` → PASS.
 - [ ] **Step 5:** Commit `feat(win): clavier, touches média et programmes`.
 
 ---
@@ -367,12 +367,12 @@ Choix fixés :
 Comportement :
 - Instance unique (`tauri-plugin-single-instance`).
 - Threads : lien HID → canal → moteur (thread dédié, COM MTA) ; sorties du moteur → sauvegarde de la config (regroupée : au plus une écriture par seconde) et mise à jour du menu.
-- Menu du tray : profils de l'appareil (coche sur le courant, clic = `SwitchProfile`), séparateur, « Démarrer avec Windows » (case, `tauri-plugin-autostart`), « Réactiver le logiciel PCPanel officiel » (visible seulement si `official_autostart_backup` est rempli), « Quitter ». Info-bulle : `Potard — <profil courant>` ou `Potard — PCPanel non connectée`.
-- Officiel : valeur `PCPanel Software` dans `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. Au premier lancement, si elle existe ou si `PCPanel.exe` tourne : boîte de dialogue « Le logiciel PCPanel officiel est actif. Le fermer et désactiver son démarrage automatique ? (réversible depuis le menu de Potard) ». Oui ⇒ sauvegarder la valeur dans `official_autostart_backup`, supprimer la valeur Run, terminer `PCPanel.exe`. « Réactiver » ⇒ restaurer la valeur, vider le backup.
-- Journaux : `tracing` vers `%APPDATA%\Potard\logs\potard.log` (rotation quotidienne, 7 fichiers).
+- Menu du tray : profils de l'appareil (coche sur le courant, clic = `SwitchProfile`), séparateur, « Démarrer avec Windows » (case, `tauri-plugin-autostart`), « Réactiver le logiciel PCPanel officiel » (visible seulement si `official_autostart_backup` est rempli), « Quitter ». Info-bulle : `Angband — <profil courant>` ou `Angband — PCPanel non connectée`.
+- Officiel : valeur `PCPanel Software` dans `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. Au premier lancement, si elle existe ou si `PCPanel.exe` tourne : boîte de dialogue « Le logiciel PCPanel officiel est actif. Le fermer et désactiver son démarrage automatique ? (réversible depuis le menu d'Angband) ». Oui ⇒ sauvegarder la valeur dans `official_autostart_backup`, supprimer la valeur Run, terminer `PCPanel.exe`. « Réactiver » ⇒ restaurer la valeur, vider le backup.
+- Journaux : `tracing` vers `%APPDATA%\Angband\logs\angband.log` (rotation quotidienne, 7 fichiers).
 
 - [ ] **Step 1: Tests** : `bootstrap` découpé en fonction pure `choose_source(config_exists, legacy_exists) -> Source { Existing, ImportLegacy, Empty }` + test des 3 cas ; `official::parse_run_value` reconnaît `"C:\...\PCPanel.exe" quiet`.
-- [ ] **Step 2:** `cargo test -p potard-app` → FAIL.
+- [ ] **Step 2:** `cargo test -p angband-app` → FAIL.
 - [ ] **Step 3:** Implémenter.
 - [ ] **Step 4:** `cargo test --workspace` → PASS ; `cargo tauri build` → installeur `.msi`/`.exe` produit dans `target/release/bundle/`.
 - [ ] **Step 5: Point d'étape avec Jean (manuel)** — lancer `cargo tauri dev`, accepter la désactivation de l'officiel, puis vérifier avec Jean :
