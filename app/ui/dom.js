@@ -76,16 +76,20 @@ export function number(value, min, max, onpick) {
 
 export function range(value, min, max, onpick) {
   const out = h("output", null, String(value));
+  // La rainure se remplit jusqu'au curseur (`--at`, de 0 à 1).
+  const fill = () => el.style.setProperty("--at", (el.value - min) / (max - min));
   const el = h("input", {
     type: "range",
     min,
     max,
     oninput: () => {
       out.textContent = el.value;
+      fill();
       onpick(Number(el.value));
     },
   });
   el.value = value;
+  fill();
   return h("span.range", null, el, out);
 }
 
