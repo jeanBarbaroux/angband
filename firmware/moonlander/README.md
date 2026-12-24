@@ -6,7 +6,9 @@ Vial (GPL-2.0-or-later) avec trois ajouts : couleurs par couche, changement de c
 
 ## Obtenir le fichier
 
-GitHub le compile à chaque changement : onglet **Actions**, workflow **Firmware Moonlander**, fichier `angband-moonlander`.
+Dans Angband : onglet **Clavier**, **Firmware**, bouton **Télécharger le firmware**. Le fichier `angband-moonlander.bin` arrive dans tes téléchargements.
+
+GitHub le compile à chaque changement et publie celui de `main` dans la version [`firmware-moonlander`](https://github.com/jeanBarbaroux/angband/releases/tag/firmware-moonlander). Celui d'une autre branche se trouve dans l'onglet **Actions**, workflow **Firmware Moonlander**.
 
 ## Flasher, une seule fois
 

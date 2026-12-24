@@ -69,6 +69,7 @@ pub fn handler() -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
         key_layouts,
         key_legends,
         import_oryx,
+        download_firmware,
     ]
 }
 
@@ -266,4 +267,13 @@ fn import_oryx(state: State<AppState>, link: String) -> Result<Vec<String>, Stri
     let warnings = keyboard::import_oryx(&mut cfg, &link)?;
     send(&state, EngineInput::ConfigReplaced(cfg));
     Ok(warnings)
+}
+
+/// Enregistre le firmware du clavier dans Téléchargements et montre le dossier.
+#[tauri::command(async)]
+fn download_firmware(app: AppHandle) -> Result<String, String> {
+    let dir = app.path().download_dir().map_err(|e| e.to_string())?;
+    let path = keyboard::save_firmware(&dir)?;
+    angband_win::process::run(&dir.to_string_lossy()).map_err(|e| e.to_string())?;
+    Ok(path.display().to_string())
 }

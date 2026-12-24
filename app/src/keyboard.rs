@@ -1,14 +1,15 @@
-//! Clavier : application au premier plan et reprise des layouts Oryx.
+//! Clavier : application au premier plan, reprise des layouts Oryx, téléchargement du firmware.
 
 use std::io::Write;
 use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use angband_core::config::Config;
 use angband_core::engine::EngineInput;
 use angband_core::keyboard::Mode;
-use angband_keyboard::oryx;
+use angband_keyboard::{firmware, oryx};
 use crossbeam_channel::Sender;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -61,29 +62,44 @@ pub fn import_oryx(cfg: &mut Config, link: &str) -> Result<Vec<String>, String> 
     Ok(import.warnings)
 }
 
-/// Passe par le `curl` livré avec Windows : une seule requête dans la vie de l'appli ne justifie pas
-/// d'embarquer un client HTTPS.
 fn download(body: &str) -> Result<String, String> {
+    let args = ["--header", "Content-Type: application/json", "--data-binary", "@-"];
+    let out =
+        curl("https://oryx.zsa.io/graphql", &args, body.as_bytes()).map_err(|e| format!("Oryx ne répond pas : {e}"))?;
+    String::from_utf8(out).map_err(|_| "réponse d'Oryx illisible".into())
+}
+
+/// Télécharge le dernier firmware dans `dir` et renvoie son chemin.
+pub fn save_firmware(dir: &Path) -> Result<PathBuf, String> {
+    let bin = curl(firmware::URL, &["--location"], &[]).map_err(|e| format!("Téléchargement impossible : {e}"))?;
+    if !firmware::is_image(&bin) {
+        return Err("Le fichier reçu de GitHub n'est pas un firmware : rien n'a été enregistré.".into());
+    }
+    let path = dir.join(firmware::FILE_NAME);
+    std::fs::write(&path, bin).map_err(|e| format!("{} : {e}", path.display()))?;
+    Ok(path)
+}
+
+/// Passe par le `curl` livré avec Windows : deux requêtes, toujours demandées par un clic, ne
+/// justifient pas d'embarquer un client HTTPS.
+fn curl(url: &str, args: &[&str], body: &[u8]) -> Result<Vec<u8>, String> {
     let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     let mut child = Command::new(format!(r"{system}\System32\curl.exe"))
         .args(["--silent", "--show-error", "--fail", "--max-time", "20"])
-        .args(["--header", "Content-Type: application/json", "--data-binary", "@-"])
-        .arg("https://oryx.zsa.io/graphql")
+        .args(args)
+        .arg(url)
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("curl : {e}"))?;
+        .map_err(|e| e.to_string())?;
     if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(body.as_bytes()).map_err(|e| format!("curl : {e}"))?;
+        stdin.write_all(body).map_err(|e| e.to_string())?;
     }
-    let out = child.wait_with_output().map_err(|e| format!("curl : {e}"))?;
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
     if !out.status.success() {
-        return Err(format!(
-            "Oryx ne répond pas : {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
     }
-    String::from_utf8(out.stdout).map_err(|_| "réponse d'Oryx illisible".into())
+    Ok(out.stdout)
 }

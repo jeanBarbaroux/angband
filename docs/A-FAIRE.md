@@ -29,7 +29,7 @@ Les six parties sont écrites. **Seule la partie 1 (le cœur) a été essayée s
 - [ ] Ajouter bépo, azerty et qwerty dans Windows (Paramètres, Langue, Français, Options, Claviers).
 - [ ] Télécharger depuis Oryx le firmware actuel et le garder : c'est le retour en arrière.
 - [ ] Brancher le clavier avec Angband ouvert, **avant de flasher** : l'onglet Clavier doit parler du firmware d'origine. S'il annonce une révision B, ne pas flasher.
-- [ ] Flasher `angband-moonlander.bin` ; la diode Moonlander passe au vert.
+- [ ] Clavier, Firmware, « Télécharger le firmware » : `angband-moonlander.bin` arrive dans les téléchargements. Le flasher ; la diode Moonlander passe au vert.
 - [ ] Ouvrir le profil (« Profil », « Ouvrir un fichier »), puis vérifier quelques touches, couleurs et couches.
 - [ ] Touches Azerty et Qwerty : un appui y passe, un second revient au bépo. Essayer dans plusieurs applications.
 - [ ] Couche chiffres, rangée du haut à droite : Salon, Chambre, preset précédent et suivant du salon. Il faut des groupes (ou ampoules) nommés « Salon » et « Chambre ».
