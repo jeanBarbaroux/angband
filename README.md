@@ -30,7 +30,7 @@ Prérequis : Rust stable (toolchain MSVC) et les outils de compilation C++ de Vi
 
 ```
 cargo test --workspace
-node --test extension/tests/sites.test.js extension/tests/page.test.js app/ui-tests/model.test.mjs app/ui-tests/keys.test.mjs
+node --test extension/tests/sites.test.js extension/tests/page.test.js extension/tests/content.test.js extension/tests/background.test.js app/ui-tests/model.test.mjs app/ui-tests/keys.test.mjs
 cargo run -p angband-app
 ```
 

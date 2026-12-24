@@ -91,4 +91,8 @@
       apply(el);
     }
   });
+  // Angband est fermé : le son reste tel quel, mais la page peut de nouveau le changer.
+  document.addEventListener("angband:release", () => {
+    want = { volume: null, muted: false };
+  });
 })();

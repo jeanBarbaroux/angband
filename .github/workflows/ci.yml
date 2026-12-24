@@ -19,4 +19,4 @@ jobs:
           cargo clippy --color never --workspace --all-targets --keep-going --message-format=short -- -D warnings 2>&1 |
             sed -E 's/^([^: ]+):([0-9]+):[0-9]+: (error.*)$/&\n::error file=\1,line=\2::\3/'
       - run: cargo test --workspace
-      - run: node --test extension/tests/sites.test.js extension/tests/page.test.js app/ui-tests/model.test.mjs app/ui-tests/keys.test.mjs
+      - run: node --test extension/tests/sites.test.js extension/tests/page.test.js extension/tests/content.test.js extension/tests/background.test.js app/ui-tests/model.test.mjs app/ui-tests/keys.test.mjs

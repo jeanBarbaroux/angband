@@ -28,6 +28,7 @@ async function connect() {
   ws.onclose = () => {
     if (socket !== ws) return;
     socket = null;
+    release();
     // Jeton refusé : inutile d'insister, l'alarme ou un nouveau jeton relanceront.
     if (status !== "token") {
       status = "connecting";
@@ -40,8 +41,15 @@ function reconnect() {
   const old = socket;
   socket = null;
   old?.close();
+  release();
   status = "off";
   connect();
+}
+
+/** Sans Angband, plus rien ne peut rétablir un son coupé : rendre la main aux pages. */
+async function release() {
+  sites = {};
+  for (const tab of await browser.tabs.query({})) tell(tab.id, { type: "release" });
 }
 
 function receive(msg) {

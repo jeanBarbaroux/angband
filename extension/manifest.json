@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Angband — volume par site",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Règle le volume de chaque site avec une PCPanel, via le logiciel Angband.",
   "browser_specific_settings": {
     "gecko": {
