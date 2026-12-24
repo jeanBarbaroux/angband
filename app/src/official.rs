@@ -29,7 +29,7 @@ pub fn is_official_process(exe_path: &str, install_dir: &str) -> bool {
 }
 
 fn install_dir() -> String {
-    potard_core::legacy::legacy_save_path()
+    angband_core::legacy::legacy_save_path()
         .parent()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default()
@@ -37,7 +37,7 @@ fn install_dir() -> String {
 
 fn official_pids() -> Vec<u32> {
     let dir = install_dir();
-    potard_win::process::processes()
+    angband_win::process::processes()
         .into_iter()
         .filter(|(_, path)| is_official_process(path, &dir))
         .map(|(pid, _)| pid)
@@ -60,7 +60,7 @@ pub fn disable(backup: &mut Option<String>) {
         }
     }
     for pid in official_pids() {
-        match potard_win::process::terminate(pid) {
+        match angband_win::process::terminate(pid) {
             Ok(()) => tracing::info!("logiciel officiel fermé (pid {pid})"),
             Err(e) => tracing::warn!("fermeture de PCPanel (pid {pid}) : {e}"),
         }
@@ -107,6 +107,6 @@ mod tests {
             r#""C:\Users\user\AppData\Local\PCPanel Software\PCPanel.exe" quiet"#
         ));
         assert!(parse_run_value(r"C:\x\pcpanel.EXE"));
-        assert!(!parse_run_value(r#""C:\Program Files\Potard\potard.exe""#));
+        assert!(!parse_run_value(r#""C:\Program Files\Angband\angband.exe""#));
     }
 }

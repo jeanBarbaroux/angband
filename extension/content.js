@@ -5,13 +5,13 @@
   let isPlaying = false;
 
   const apply = (setting) => {
-    if (setting) document.dispatchEvent(new CustomEvent("potard:setting", { detail: JSON.stringify(setting) }));
+    if (setting) document.dispatchEvent(new CustomEvent("angband:setting", { detail: JSON.stringify(setting) }));
   };
   const report = () => {
     browser.runtime.sendMessage({ type: "playing", playing: isPlaying }).catch(() => {});
   };
 
-  document.addEventListener("potard:playing", (e) => {
+  document.addEventListener("angband:playing", (e) => {
     isPlaying = e.detail === "1";
     report();
   });

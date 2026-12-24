@@ -1,10 +1,11 @@
 import { button, check, color, confirmButton, field, h, number, range, select, text } from "./dom.js";
+import { keyboardTab } from "./keyboard.js";
 import * as m from "./model.js";
 
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 
-const TABS = { controls: "Commandes", govee: "Ampoules", browser: "Navigateur", settings: "Réglages" };
+const TABS = { controls: "Commandes", keyboard: "Clavier", govee: "Ampoules", browser: "Navigateur", settings: "Réglages" };
 const MUTE = [["toggle", "Couper ou rétablir"], ["mute", "Couper"], ["unmute", "Rétablir"]];
 
 let state = null;
@@ -42,7 +43,10 @@ function edit(change, redraw = false) {
   clearTimeout(pending);
   pending = setTimeout(flush, 150);
   if (redraw) draw();
-  else drawFace();
+  else {
+    drawFace();
+    keyboard.drawBoard();
+  }
 }
 
 let toastTimer = null;
@@ -75,11 +79,12 @@ function header() {
         return b;
       }),
     ),
-    linkState(state.connected, "PCPanel connectée", "PCPanel débranchée"),
+    h("div.links", null, linkState(state.connected, "PCPanel"), linkState(keyboard.ready(), "Moonlander")),
   ];
 }
 
-const linkState = (on, yes, no) => h("p.link", null, h(on ? "span.lamp.on" : "span.lamp"), on ? yes : no);
+const linkState = (on, name) =>
+  h("p.link", { title: on ? `${name} : prêt` : `${name} : débranché ou pas prêt` }, h(on ? "span.lamp.on" : "span.lamp"), name);
 
 async function switchProfile(name) {
   await flush();
@@ -113,7 +118,7 @@ function profilesBar() {
       return b;
     }
     return text(current, (v) => {
-      if (v !== current) edit(() => m.renameProfile(device(), current, v) || toast("Ce nom est vide ou déjà pris."));
+      if (v !== current) edit(() => m.renameProfile(device(), current, v, cfg().keyboard.actions) || toast("Ce nom est vide ou déjà pris."));
     }, {
       "aria-label": "Nom du profil",
       onblur: stop,
@@ -313,7 +318,7 @@ const FIELDS = {
   media: (a, set) => [
     field("Touche", select(a.key, [["playPause", "Lecture ou pause"], ["prev", "Précédent"], ["next", "Suivant"], ["stop", "Stop"], ["mute", "Muet"]], set("key"))),
   ],
-  profile: (a, set) => [field("Profil", select(a.name, device().profiles.map((p) => [p.name, p.name]), set("name")))],
+  profile: (a, set) => [field("Profil", select(a.name, (device()?.profiles ?? []).map((p) => [p.name, p.name]), set("name")))],
   siteMute: (a, set) => [
     field("Site", suggest(a.site, state.browser.playing, set("site"), sitePlaceholder)),
     field("Effet", select(a.mode, MUTE, set("mode"))),
@@ -353,6 +358,13 @@ const FIELDS = {
       field("Nom", suggest(a.target.name, audio.apps, (name) => set("target")({ kind: "named", name }), { placeholder: "jeu.exe" })),
   ],
   obsSetScene: (a, set) => [field("Scène", text(a.scene, set("scene")))],
+  keyboardMode: (a, set) => [
+    field("Mode", select(a.name, cfg().keyboard.modes.map((k) => [k.name, k.name]), set("name"))),
+    checkRow("Un second appui revient au premier mode", Boolean(a.toggle), set("toggle")),
+  ],
+  keyboardModeNext: () => [],
+  keyboardLayer: (a, set) => [field("Couche", select(a.layer, keyboard.layerOptions(), set("layer")))],
+  keyboardProfile: (a, set) => [field("Profil", select(a.name, cfg().keyboard.profiles.map((p) => [p.name, p.name]), set("name")))],
   obsMuteSource: (a, set) => [
     field("Source audio", text(a.source, set("source"))),
     field("Effet", select(a.mode, MUTE, set("mode"))),
@@ -381,11 +393,11 @@ const FIELDS = {
   },
 };
 
-function actionEditor(title, list, i, types) {
-  const get = () => profile()[list][i];
+/** `get` lit l'action, `put` la remplace. */
+function actionEditor(title, get, put, types) {
   const a = get();
   const set = (key, redraw = false) => (v) => edit(() => (get()[key] = v), redraw);
-  const isDial = list === "analog";
+  const isDial = types === m.ANALOG_TYPES;
   return h(
     "section",
     null,
@@ -393,7 +405,7 @@ function actionEditor(title, list, i, types) {
     field(
       "Action",
       select(a?.type ?? null, [[null, "Aucune action"], ...Object.entries(types).map(([k, t]) => [k, t.label])], (type) =>
-        edit(() => (profile()[list][i] = m.makeAction(types, type)), true),
+        edit(() => put(m.makeAction(types, type)), true),
       ),
     ),
     ...(a ? (a.type === "voicemeeter" ? voicemeeterFields(get, isDial) : FIELDS[a.type](a, set, get)) : []),
@@ -512,12 +524,17 @@ function globalLight() {
 const split = (kind, left, right) =>
   h(`div.split.${kind}`, null, h("div.left", null, ...left.filter(Boolean)), h("div.right", null, ...right.filter(Boolean)));
 
+const slotEditor = (title, list, types) => {
+  const i = selected;
+  return actionEditor(title, () => profile()[list][i], (a) => (profile()[list][i] = a), types);
+};
+
 function controlsView() {
   if (!device()) {
     return h(
       "div.single",
       null,
-      h("div.empty", null, h("h1", null, "Branche ta PCPanel Pro"), h("p.soft", null, "Potard la reconnaît tout seul et crée un premier profil.")),
+      h("div.empty", null, h("h1", null, "Branche ta PCPanel Pro"), h("p.soft", null, "Angband la reconnaît tout seul et crée un premier profil.")),
     );
   }
   const right =
@@ -525,8 +542,8 @@ function controlsView() {
       ? globalLight()
       : [
           h("h1", null, m.controlName(selected)),
-          actionEditor(selected < m.KNOBS ? "Tourner" : "Glisser", "analog", selected, m.ANALOG_TYPES),
-          selected < m.KNOBS && actionEditor("Appuyer", "buttons", selected, m.BUTTON_TYPES),
+          slotEditor(selected < m.KNOBS ? "Tourner" : "Glisser", "analog", m.ANALOG_TYPES),
+          selected < m.KNOBS && slotEditor("Appuyer", "buttons", m.BUTTON_TYPES),
           curveEditor(selected),
           controlLight(selected),
         ];
@@ -658,7 +675,7 @@ function lookHead(list, item, tryIt) {
       nameField(item.name, (from, to) => m.renameLook(cfg(), list, from, to)),
       field("Ordre", h("span.inline", null, move("Monter", -1, at === 0), move("Descendre", 1, at === items.length - 1))),
       checkRow(
-        list === "scenes" ? "Passe avec « Scène + » et « Scène − »" : "Passe avec « Preset suivant »",
+        list === "scenes" ? "Passe avec « Scène + » et « Scène − »" : "Passe avec « Preset suivant » et « Preset précédent »",
         m.inCycle(govee(), list, item.name),
         () => edit(() => m.toggleCycle(govee(), list, item.name), true),
       ),
@@ -803,8 +820,8 @@ function browserView() {
     null,
     h("li", null, h("div.inline", null, "Crée le fichier de l'extension.", button("Créer l'extension", create, b.connected ? "" : "main"))),
     h("li", null, "Dans Firefox Developer Edition, ouvre ", h("code", null, "about:config"), " et passe ", h("code", null, "xpinstall.signatures.required"), " à ", h("code", null, "false"), "."),
-    h("li", null, "Glisse ", h("code", null, "potard-firefox.xpi"), " dans Firefox et accepte l'accès aux sites."),
-    h("li", null, h("div.inline", null, "Clique sur l'icône Potard dans Firefox et colle le jeton.", button("Copier le jeton", copy))),
+    h("li", null, "Glisse ", h("code", null, "angband-firefox.xpi"), " dans Firefox et accepte l'accès aux sites."),
+    h("li", null, h("div.inline", null, "Clique sur l'icône Angband dans Firefox et colle le jeton.", button("Copier le jeton", copy))),
   );
   return h(
     "div.single",
@@ -812,7 +829,7 @@ function browserView() {
     h(
       "section",
       null,
-      h("h1", null, b.connected ? "Firefox est relié" : "Relie Firefox à Potard"),
+      h("h1", null, b.connected ? "Firefox est relié" : "Relie Firefox à Angband"),
       h("p.hint", null, "Chaque site a son propre volume, qui se multiplie avec celui de Firefox dans Windows."),
       b.connected ? h("details.help", null, h("summary", null, "Réinstaller l'extension"), steps) : steps,
     ),
@@ -840,7 +857,7 @@ function settingsView() {
       "section",
       null,
       h("h1", null, "Réglages"),
-      check("Démarrer Potard avec Windows", state.autostart, (on) =>
+      check("Démarrer Angband avec Windows", state.autostart, (on) =>
         invoke("autostart", { on })
           .then((v) => {
             state.autostart = v;
@@ -884,7 +901,24 @@ function settingsView() {
 
 // --- Affichage ---------------------------------------------------------------
 
-const VIEWS = { controls: controlsView, govee: goveeView, browser: browserView, settings: settingsView };
+const keyboard = keyboardTab({
+  config: cfg,
+  state: () => state,
+  apps: () => audio.apps,
+  invoke,
+  edit,
+  draw,
+  flush,
+  toast,
+  report,
+  split,
+  suggest,
+  pressed,
+  checkRow,
+  actionEditor,
+});
+
+const VIEWS = { controls: controlsView, keyboard: keyboard.view, govee: goveeView, browser: browserView, settings: settingsView };
 
 function draw() {
   const view = document.getElementById("view");
@@ -939,6 +973,14 @@ async function start() {
       state.positions = Array(9).fill(null);
       drawSoon();
     }),
+    on("keyboard", (status) => {
+      state.keyboard = status;
+      drawSoon();
+    }),
+    on("keyboardMode", (name) => {
+      state.keyboardMode = name;
+      if (tab === "keyboard") drawSoon();
+    }),
     on("browser", (status) => {
       state.browser = status;
       if (tab === "browser") drawSoon();
@@ -948,6 +990,7 @@ async function start() {
   early.forEach((f) => f());
   draw();
   loadAudio();
+  keyboard.load();
 }
 
 window.addEventListener("pagehide", flush);

@@ -36,7 +36,7 @@ function page() {
   }
   vm.runInNewContext(source, { document, HTMLMediaElement, CustomEvent, Date, JSON, Math, Set, WeakSet, WeakMap });
   const heard = [];
-  document.addEventListener("potard:playing", (e) => heard.push(e.detail));
+  document.addEventListener("angband:playing", (e) => heard.push(e.detail));
   return {
     heard,
     element(attached) {
@@ -46,7 +46,7 @@ function page() {
       return el;
     },
     set: (setting) =>
-      document.dispatchEvent(new CustomEvent("potard:setting", { detail: JSON.stringify(setting) })),
+      document.dispatchEvent(new CustomEvent("angband:setting", { detail: JSON.stringify(setting) })),
   };
 }
 

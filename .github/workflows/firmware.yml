@@ -1,0 +1,39 @@
+name: Firmware Moonlander
+on:
+  push:
+    paths: ["firmware/**", ".github/workflows/firmware.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: ghcr.io/qmk/qmk_cli@sha256:2dc05fc9f32efebd6b05c2b8676ee548358bc7e151e9dbf4dac6b6eed4513b07
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: angband
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: vial-kb/vial-qmk
+          ref: dd43959ae5c08d8a28d38a1acf7b04e86b14a344
+          path: vial-qmk
+          submodules: recursive
+          persist-credentials: false
+      - name: Compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory '*'
+          cd vial-qmk
+          maps=keyboards/zsa/moonlander/keymaps
+          cp -r ../angband/firmware/moonlander/keymaps/angband "$maps/angband"
+          cp "$maps/vial/vial.json" "$maps/angband/vial.json"
+          make zsa/moonlander:angband
+          mv zsa_moonlander_angband.bin ../angband-moonlander.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: angband-moonlander
+          path: angband-moonlander.bin
+          if-no-files-found: error

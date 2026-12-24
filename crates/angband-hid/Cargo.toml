@@ -1,0 +1,10 @@
+[package]
+name = "angband-hid"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+hidapi = "2"
+crossbeam-channel.workspace = true
+tracing.workspace = true

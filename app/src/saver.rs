@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use angband_core::config::{store, Config};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
-use potard_core::config::{store, Config};
 
 enum Msg {
     Save(Box<Config>),
@@ -21,7 +21,7 @@ impl Saver {
     pub fn start(path: PathBuf, delay: Duration) -> Self {
         let (tx, rx) = crossbeam_channel::unbounded();
         thread::Builder::new()
-            .name("potard-save".into())
+            .name("angband-save".into())
             .spawn(move || run(rx, path, delay))
             .expect("thread de sauvegarde");
         Self { tx }

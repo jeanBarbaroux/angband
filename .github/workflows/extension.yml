@@ -19,5 +19,5 @@ jobs:
           WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
       - uses: actions/upload-artifact@v4
         with:
-          name: potard-firefox
+          name: angband-firefox
           path: signed/*.xpi

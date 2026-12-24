@@ -1,0 +1,14 @@
+[package]
+name = "angband-keyboard"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+angband-core.workspace = true
+hidapi = "2"
+crossbeam-channel.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true

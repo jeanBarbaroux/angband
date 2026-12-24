@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/potard-core", "crates/potard-hid", "crates/potard-win", "crates/potard-net", "app"]
+members = ["crates/angband-core", "crates/angband-hid", "crates/angband-win", "crates/angband-net", "crates/angband-keyboard", "app"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,7 +14,8 @@ thiserror = "2"
 tracing = "0.1"
 crossbeam-channel = "0.5"
 tempfile = "3"
-potard-core = { path = "crates/potard-core" }
-potard-hid = { path = "crates/potard-hid" }
-potard-win = { path = "crates/potard-win" }
-potard-net = { path = "crates/potard-net" }
+angband-core = { path = "crates/angband-core" }
+angband-hid = { path = "crates/angband-hid" }
+angband-win = { path = "crates/angband-win" }
+angband-net = { path = "crates/angband-net" }
+angband-keyboard = { path = "crates/angband-keyboard" }

@@ -2,9 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use potard_core::config::store::config_path;
-use potard_core::config::Config;
-use potard_core::govee_import::{convert_actions, read_dir, Conversion};
+use angband_core::config::store::config_path;
+use angband_core::config::Config;
+use angband_core::govee_import::{convert_actions, read_dir, Conversion};
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Report {
@@ -79,7 +79,7 @@ pub fn startup_shortcut() -> Option<PathBuf> {
     path.exists().then_some(path)
 }
 
-/// Le déplace à côté de la config de Potard : il suffit de le remettre pour revenir en arrière.
+/// Le déplace à côté de la config d'Angband : il suffit de le remettre pour revenir en arrière.
 pub fn remove_startup_shortcut() {
     let Some(from) = startup_shortcut() else { return };
     let to = config_path().with_file_name(SHORTCUT);
@@ -92,13 +92,13 @@ pub fn remove_startup_shortcut() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use potard_core::legacy::import_legacy;
+    use angband_core::legacy::import_legacy;
 
     #[test]
     fn unreadable_folder_leaves_the_config_alone() {
         let dir = tempfile::tempdir().unwrap();
         let (mut cfg, _) =
-            import_legacy(include_str!("../../crates/potard-core/tests/fixtures/save-jean.json")).unwrap();
+            import_legacy(include_str!("../../crates/angband-core/tests/fixtures/save-jean.json")).unwrap();
         let before = cfg.clone();
         let r = import(&mut cfg, dir.path());
         assert_eq!(cfg, before);
@@ -107,7 +107,7 @@ mod tests {
 
     #[test]
     fn import_keeps_discovered_lights() {
-        use potard_core::govee::GoveeLight;
+        use angband_core::govee::GoveeLight;
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("devices.json"), r#"{"cuisine":"10.0.0.2"}"#).unwrap();
         let seen = |id: &str, ip: &str| GoveeLight {

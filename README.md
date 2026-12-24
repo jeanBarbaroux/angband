@@ -1,10 +1,15 @@
-# Potard
+# Angband
 
-Logiciel libre, écrit en Rust, pour piloter une **PCPanel Pro** sous Windows : volume par application, volume de l'application au premier plan, périphériques audio, touches média, raccourcis, profils et éclairage RGB.
+Le centre de commande du PC et de l'appartement, sous Windows. Logiciel libre écrit en Rust, il réunit :
 
-Le fabricant PCPanel ayant fermé, son logiciel ne reçoit plus de mises à jour. Potard est une réécriture complète qui reprend ses fonctions et importe automatiquement la configuration existante (`save.json`).
+- une **PCPanel Pro** : volume par application ou par site, périphériques audio, touches média, raccourcis, éclairage ;
+- un clavier **ZSA Moonlander** : touches, couches, macros, couleurs, et passage entre bépo, azerty et qwerty, sans Oryx ;
+- des ampoules **Govee**, sur le réseau local ;
+- OBS et Voicemeeter.
 
-> **Projet indépendant, non affilié à PCPanel / getpcpanel.com.**
+Le fabricant PCPanel ayant fermé, son logiciel ne reçoit plus de mises à jour. Angband est une réécriture complète qui reprend ses fonctions et importe automatiquement la configuration existante (`save.json`).
+
+> **Projet indépendant, non affilié à PCPanel, ZSA ou Govee.**
 
 ## Statut
 
@@ -15,6 +20,7 @@ En développement. Écrit :
 3. Fenêtre de réglages.
 4. Volume par site web (extension Firefox, dossier `extension/`).
 5. OBS et Voicemeeter.
+6. Clavier Moonlander, avec son firmware ([`firmware/moonlander`](firmware/moonlander/README.md)).
 
 Seul le cœur a été essayé sur le matériel. Ce qu'il reste à vérifier : [docs/A-FAIRE.md](docs/A-FAIRE.md).
 
@@ -24,8 +30,8 @@ Prérequis : Rust stable (toolchain MSVC) et les outils de compilation C++ de Vi
 
 ```
 cargo test --workspace
-node --test extension/tests/sites.test.js extension/tests/page.test.js app/ui-tests/model.test.mjs
-cargo run -p potard-app
+node --test extension/tests/sites.test.js extension/tests/page.test.js app/ui-tests/model.test.mjs app/ui-tests/keys.test.mjs
+cargo run -p angband-app
 ```
 
 ## Licence

@@ -66,14 +66,15 @@ export function duplicateProfile(device, name) {
   return copy.name;
 }
 
-/** Renomme aussi dans les boutons qui mènent à ce profil. `false` si le nom est vide ou pris. */
-export function renameProfile(device, from, to) {
+/** Renomme aussi dans les boutons et les actions de clavier qui mènent à ce profil. `false` si le nom est vide ou pris. */
+export function renameProfile(device, from, to, keyActions = []) {
   to = to.trim();
   if (!to || device.profiles.some((p) => p.name === to)) return false;
   for (const p of device.profiles) {
     if (p.name === from) p.name = to;
     for (const b of p.buttons) if (b?.type === "profile" && b.name === from) b.name = to;
   }
+  for (const { action } of keyActions) if (action?.type === "profile" && action.name === from) action.name = to;
   if (device.currentProfile === from) device.currentProfile = to;
   return true;
 }
@@ -95,6 +96,7 @@ function* actions(config) {
   for (const d of Object.values(config.devices)) {
     for (const p of d.profiles) yield* [...p.analog, ...p.buttons].filter(Boolean);
   }
+  for (const k of config.keyboard?.actions ?? []) if (k.action) yield k.action;
 }
 
 const same = (a, b) => slug(a) === slug(b);
@@ -226,6 +228,10 @@ export const BUTTON_TYPES = {
   obsSetScene: { label: "Scène OBS", make: () => ({ scene: "" }) },
   obsMuteSource: { label: "Couper une source OBS", make: () => ({ source: "", mode: "toggle" }) },
   voicemeeter: { label: "Voicemeeter", make: () => ({ mode: "basic", raw: ["STRIP", "0", "MUTE"] }) },
+  keyboardMode: { label: "Mode de frappe", make: () => ({ name: "", toggle: true }) },
+  keyboardModeNext: { label: "Mode de frappe suivant", make: () => ({}) },
+  keyboardLayer: { label: "Couche du clavier", make: () => ({ layer: 0 }) },
+  keyboardProfile: { label: "Profil du clavier", make: () => ({ name: "" }) },
 };
 
 export const makeAction = (types, type) => (type ? { type, ...types[type].make() } : null);
@@ -239,6 +245,7 @@ export const GOVEE_OPS = {
   temperature: { label: "Température de blanc", make: () => ({ kelvin: 4000 }) },
   preset: { label: "Preset", make: () => ({ name: "" }) },
   presetCycle: { label: "Preset suivant", make: () => ({}) },
+  presetPrev: { label: "Preset précédent", make: () => ({}) },
   scene: { label: "Scène", make: () => ({ name: "" }) },
   sceneNext: { label: "Scène suivante", make: () => ({}) },
   scenePrev: { label: "Scène précédente", make: () => ({}) },
@@ -274,7 +281,8 @@ const GOVEE_LABEL = {
   color: (a) => `Couleur ${lamps(a.target)}`,
   temperature: (a) => `${a.op.kelvin} K`,
   preset: (a) => a.op.name || "Preset",
-  presetCycle: () => "Preset suivant",
+  presetCycle: () => "Preset +",
+  presetPrev: () => "Preset −",
   scene: (a) => `Scène ${a.op.name}`,
   sceneNext: () => "Scène +",
   scenePrev: () => "Scène −",
@@ -301,6 +309,10 @@ const LABEL = {
   endProgram: (a) => `Fermer ${a.target.kind === "named" ? appName(a.target.name) : "l'appli"}`,
   obsSetScene: (a) => a.scene,
   obsMuteSource: (a) => cut(a.mode, a.source),
+  keyboardMode: (a) => a.name,
+  keyboardModeNext: () => "Mode suivant",
+  keyboardLayer: (a) => `Couche ${a.layer}`,
+  keyboardProfile: (a) => a.name,
 };
 
 /** Texte court pour la bande ; « À compléter » si l'action n'a pas encore sa cible. */

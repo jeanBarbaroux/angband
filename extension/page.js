@@ -10,7 +10,7 @@
   let want = { volume: null, muted: false };
   let announced = false;
   const known = new Set();
-  /** Éléments coupés par Potard, et non par la page. */
+  /** Éléments coupés par Angband, et non par la page. */
   const mutedByUs = new WeakSet();
   const fixes = new WeakMap();
 
@@ -38,7 +38,7 @@
     const now = [...known].some((el) => !el.paused && !el.ended);
     if (now !== announced) {
       announced = now;
-      document.dispatchEvent(new CustomEvent("potard:playing", { detail: now ? "1" : "0" }));
+      document.dispatchEvent(new CustomEvent("angband:playing", { detail: now ? "1" : "0" }));
     }
   }
 
@@ -84,7 +84,7 @@
     return play.apply(this, args);
   };
 
-  document.addEventListener("potard:setting", (e) => {
+  document.addEventListener("angband:setting", (e) => {
     want = JSON.parse(e.detail);
     for (const el of new Set([...document.querySelectorAll("audio,video"), ...known])) {
       fixes.delete(el);
