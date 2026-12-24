@@ -45,6 +45,7 @@ function page() {
       if (attached) inDocument.push(el);
       return el;
     },
+    release: () => document.dispatchEvent(new Event("angband:release")),
     set: (setting) =>
       document.dispatchEvent(new CustomEvent("angband:setting", { detail: JSON.stringify(setting) })),
   };
@@ -101,4 +102,16 @@ test("annonce le début et la fin de la lecture", () => {
   el.play();
   el.pause();
   assert.deepEqual(p.heard, ["1", "0"]);
+});
+
+test("sans Angband, la page reprend la main sur le son", () => {
+  const p = page();
+  const el = p.element(true);
+  el.play();
+  p.set({ volume: 0.2, muted: true });
+  p.release();
+  assert.deepEqual([el.volume, el.muted], [0.2, true], "rien ne change tout seul");
+  el.muted = false;
+  el.volume = 0.8;
+  assert.deepEqual([el.volume, el.muted], [0.8, false]);
 });
