@@ -55,8 +55,12 @@ pub fn import_govee(devices: &Value, config: &Value, state: &Value) -> (GoveeCon
         let members = get(&members, &["devices", "lights", "members", "ampoules"])
             .cloned()
             .unwrap_or(members);
-        // Un membre peut être un nom, une adresse MAC ou une IP.
-        let names = strings(&members).into_iter().map(|m| light_name(&out, &m)).collect();
+        let names = if members.as_str() == Some(ALL_LIGHTS) {
+            out.lights.iter().map(|l| l.name.clone()).collect()
+        } else {
+            // Un membre peut être un nom, une adresse MAC ou une IP.
+            strings(&members).into_iter().map(|m| light_name(&out, &m)).collect()
+        };
         out.groups.insert(name, names);
     }
     for (name, v) in named(get(config, &["presets"])) {
@@ -221,6 +225,25 @@ fn scene_entries(v: &Value, default_target: &str, cfg: &GoveeConfig) -> Vec<Scen
         target: target.to_owned(),
         look,
     };
+    // Forme de GoveeControl : un état par défaut, remplacé en entier pour les ampoules citées.
+    // Celles qui sont hors du groupe des scènes ne sont pas touchées.
+    let (default, bulbs) = (get(v, &["default"]), get(v, &["bulbs"]));
+    if default.is_some() || bulbs.is_some() {
+        let Some(bulbs) = bulbs else {
+            let l = default.and_then(|d| look(d, &cfg.presets));
+            return l.map(|l| one(default_target, l)).into_iter().collect();
+        };
+        let ids = cfg.resolve(default_target);
+        return cfg
+            .lights
+            .iter()
+            .filter(|l| ids.contains(&l.id))
+            .filter_map(|l| {
+                let state = get(bulbs, &[&l.name]).or(default)?;
+                Some(one(&l.name, look(state, &cfg.presets)?))
+            })
+            .collect();
+    }
     // Une scène peut n'être qu'un état, appliqué au groupe des scènes…
     if let Some(l) = look(v, &cfg.presets) {
         return vec![one(
@@ -340,7 +363,7 @@ fn look(v: &Value, presets: &[Preset]) -> Option<Look> {
 }
 
 fn brightness(v: &Value) -> Option<u8> {
-    get(v, &["brightness", "bri", "luminosite", "luminosité", "lum"])
+    get(v, &["brightness", "bright", "bri", "luminosite", "luminosité", "lum"])
         .and_then(number)
         .map(|n| n.clamp(1, 100) as u8)
 }
@@ -547,6 +570,70 @@ mod tests {
         assert_eq!(c.current_scene.as_deref(), Some("mixte"));
         assert_eq!(w.len(), 1, "{w:?}");
         assert!(w[0].contains("bizarre"));
+    }
+
+    /// Les vrais fichiers de Jean, adresses changées : la chambre est hors de `sceneGroup`.
+    fn real() -> (GoveeConfig, Vec<String>) {
+        import_govee(
+            &json!({
+                "AA:BB:CC:DD:EE:FF:00:01":{"ip":"10.0.0.1","sku":"H6008","name":"ordinateur"},
+                "AA:BB:CC:DD:EE:FF:00:02":{"ip":"10.0.0.2","sku":"H6008","name":"chambre-fenetre"},
+                "AA:BB:CC:DD:EE:FF:00:03":{"ip":"10.0.0.3","sku":"H6008","name":"cuisine"}
+            }),
+            &json!({
+                "groups":{"all":"*","hors-chambre":["ordinateur","cuisine"]},
+                "presets":{"nuit":{"bright":10,"color":"ff6a00"}},
+                "scenes":{
+                    "orange":{"default":{"color":"ff7f00"}},
+                    "ocean":{"default":{"color":"0060ff","bright":50},
+                             "bulbs":{"ordinateur":{"color":"0020ff"},"chambre-fenetre":{"color":"00c0ff"}}},
+                    "partielle":{"bulbs":{"cuisine":{"temp":2700}}}
+                },
+                "sceneCycle":["orange","ocean"],"sceneGroup":"hors-chambre"
+            }),
+            &json!({"cycle:cuisine":5,"scene":"orange"}),
+        )
+    }
+
+    #[test]
+    fn default_scene_applies_to_the_scene_group() {
+        let (c, w) = real();
+        assert_eq!(w, Vec::<String>::new());
+        let scene = c.scene("orange").unwrap();
+        assert_eq!(scene.entries.len(), 1);
+        assert_eq!(scene.entries[0].target, "hors-chambre");
+        assert_eq!(scene.entries[0].look.color, Some(Rgb(0xff, 0x7f, 0)));
+        assert_eq!(c.scene_cycle, ["orange", "ocean"]);
+        assert_eq!(c.current_scene.as_deref(), Some("orange"));
+    }
+
+    #[test]
+    fn bulbs_replace_the_default_and_stay_in_the_scene_group() {
+        let (c, _) = real();
+        let entries = |name: &str| {
+            let scene = c.scene(name).unwrap();
+            let one = |e: &SceneEntry| (e.target.clone(), e.look.color, e.look.brightness, e.look.kelvin);
+            scene.entries.iter().map(one).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            entries("ocean"),
+            [
+                ("ordinateur".into(), Some(Rgb(0, 0x20, 0xff)), None, None),
+                ("cuisine".into(), Some(Rgb(0, 0x60, 0xff)), Some(50), None),
+            ]
+        );
+        assert_eq!(entries("partielle"), [("cuisine".into(), None, None, Some(2700))]);
+    }
+
+    #[test]
+    fn bright_is_a_brightness() {
+        assert_eq!(real().0.preset("nuit").unwrap().look.brightness, Some(10));
+    }
+
+    #[test]
+    fn star_group_holds_every_light() {
+        let (c, _) = real();
+        assert_eq!(c.resolve("all").len(), 3);
     }
 
     #[test]
