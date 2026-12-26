@@ -2,7 +2,7 @@
 
 Le centre de commande du PC et de l'appartement, sous Windows. Logiciel libre écrit en Rust, il réunit :
 
-- une **PCPanel Pro** : volume par application ou par site, périphériques audio, touches média, raccourcis, éclairage ;
+- une **PCPanel Pro** : volume par application ou par site, périphériques audio, touches média, raccourcis, éclairage, trois gestes par bouton (clic, maintien, double-clic) et profils liés aux applications ;
 - un clavier **ZSA Moonlander** : touches, couches, macros, couleurs, et passage entre bépo, azerty et qwerty, sans Oryx ;
 - des ampoules **Govee**, sur le réseau local ;
 - OBS et Voicemeeter.

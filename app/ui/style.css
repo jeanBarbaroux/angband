@@ -131,6 +131,7 @@ section { display: grid; gap: var(--s3); justify-items: start; }
 .caption { display: grid; align-content: start; width: 100%; min-height: 44px; font: 600 15px/1.25 var(--narrow); font-stretch: 85%; text-align: center; overflow-wrap: anywhere; }
 .caption small { font-size: 14px; font-weight: 400; color: var(--ink-soft); }
 .ctl[aria-pressed="true"] .caption { color: var(--accent-ink); }
+.ctl.muted .caption::before { content: "Coupé"; color: var(--alert); }
 
 /* --- Moonlander --- */
 .keys { --depth: 0.5; container-type: inline-size; margin-bottom: 24px; border-radius: 20px; background: var(--concave); box-shadow: var(--sunk); }

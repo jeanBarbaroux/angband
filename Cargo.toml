@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/angband-core", "crates/angband-hid", "crates/angband-win", "crates/angband-net", "crates/angband-keyboard", "app"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "GPL-3.0-only"
 

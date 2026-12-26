@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use angband_core::backend::{Backend, BackendError, BackendResult, External};
-use angband_core::config::{EndTarget, MediaKey, MuteMode};
+use angband_core::config::{AnalogAction, EndTarget, MediaKey, MuteMode, ANALOG_COUNT};
 use angband_hid::Packet;
 
 use crate::audio::WinAudio;
@@ -14,12 +14,14 @@ const AUDIO_RETRY: Duration = Duration::from_secs(5);
 
 type Lighting = Box<dyn FnMut(Vec<Packet>) + Send>;
 type Integrations = Box<dyn FnMut(External) -> BackendResult + Send>;
+type SiteMuted = Box<dyn FnMut(&str) -> bool + Send>;
 
 pub struct WinBackend {
     audio: Option<WinAudio>,
     last_try: Instant,
     lighting: Lighting,
     integrations: Integrations,
+    site_muted: SiteMuted,
 }
 
 impl WinBackend {
@@ -28,6 +30,7 @@ impl WinBackend {
     pub fn new(
         lighting: impl FnMut(Vec<Packet>) + Send + 'static,
         integrations: impl FnMut(External) -> BackendResult + Send + 'static,
+        site_muted: impl FnMut(&str) -> bool + Send + 'static,
     ) -> (Self, BackendResult) {
         let (audio, state) = match WinAudio::new() {
             Ok(a) => (Some(a), Ok(())),
@@ -38,6 +41,7 @@ impl WinBackend {
             last_try: Instant::now(),
             lighting: Box::new(lighting),
             integrations: Box::new(integrations),
+            site_muted: Box::new(site_muted),
         };
         (backend, state)
     }
@@ -93,5 +97,14 @@ impl Backend for WinBackend {
     }
     fn send_lighting(&mut self, packets: Vec<Packet>) {
         (self.lighting)(packets)
+    }
+    fn muted(&mut self, actions: &[Option<AnalogAction>; ANALOG_COUNT]) -> [bool; ANALOG_COUNT] {
+        let mut muted = self.audio().map(|a| a.muted(actions)).unwrap_or_default();
+        for (m, action) in muted.iter_mut().zip(actions) {
+            if let Some(AnalogAction::SiteVolume { site }) = action {
+                *m = (self.site_muted)(site);
+            }
+        }
+        muted
     }
 }

@@ -115,6 +115,10 @@ impl Browser {
         })
     }
 
+    pub fn muted(&self, site: &str) -> bool {
+        self.lock().sites.get(&normalize_site(site)).is_some_and(|s| s.muted)
+    }
+
     /// L'état est retenu même sans navigateur : il sera appliqué à sa connexion.
     fn update(&self, site: &str, f: impl FnOnce(&mut SiteState)) -> BackendResult {
         let site = normalize_site(site);
@@ -315,6 +319,7 @@ mod tests {
         b.mute("youtube.com", MuteMode::Toggle).unwrap();
         let m = hear(&mut ws);
         assert_eq!((&m["site"], &m["muted"]), (&json!("youtube.com"), &json!(true)));
+        assert!(b.muted("www.youtube.com") && !b.muted("deezer.com"));
 
         assert!(events.recv_timeout(HELLO_TIMEOUT).unwrap().connected);
         say(

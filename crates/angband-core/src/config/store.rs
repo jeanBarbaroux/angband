@@ -71,6 +71,7 @@ mod tests {
                 display_name: "pcpanel1".into(),
                 profiles: vec![p],
                 current_profile: "profile1".into(),
+                auto_from: None,
             },
         );
         cfg

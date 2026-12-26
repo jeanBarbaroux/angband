@@ -60,6 +60,7 @@ pub fn import_legacy(json: &str) -> Result<(Config, Vec<ImportWarning>), LegacyE
             display_name: str_of(dev.get("displayName")).unwrap_or_else(|| serial.clone()),
             profiles,
             current_profile: str_of(dev.get("currentProfile")).unwrap_or_default(),
+            auto_from: None,
         };
         device.repair_current();
         cfg.devices.insert(serial.clone(), device);

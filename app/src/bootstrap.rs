@@ -5,7 +5,7 @@ use angband_core::config::Config;
 use angband_core::govee_import::govee_control_dir;
 use angband_core::legacy::{import_legacy, legacy_save_path};
 
-use crate::{former_name, govee_setup, keyboard};
+use crate::{govee_setup, keyboard};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
@@ -30,12 +30,6 @@ pub struct Boot {
 }
 
 pub fn bootstrap() -> Boot {
-    former_name::close();
-    match former_name::adopt_config(&config_path()) {
-        Ok(true) => tracing::info!("config de Potard reprise"),
-        Ok(false) => {}
-        Err(e) => tracing::error!("reprise de la config de Potard : {e}"),
-    }
     let (mut config, first_run) = read_config();
     let mut govee_control_unused = false;
     let mut changed = false;

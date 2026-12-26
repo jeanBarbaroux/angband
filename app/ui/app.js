@@ -10,8 +10,9 @@ const MUTE = [["toggle", "Couper ou rétablir"], ["mute", "Couper"], ["unmute", 
 
 let state = null;
 let audio = { apps: [], devices: [] };
+let obs = { status: null, scenes: [], sources: [] };
 let tab = "controls";
-/** Commande choisie sur le schéma : 0–8, ou "logo". */
+/** Volet de droite : commande choisie sur le schéma (0–8), "logo", ou "profile". */
 let selected = 5;
 let renaming = false;
 /** Élément ouvert dans l'onglet Ampoules : liste et nom (ou identifiant). */
@@ -72,7 +73,10 @@ function header() {
       ...Object.entries(TABS).map(([id, label]) => {
         const b = button(label, () => {
           tab = id;
-          if (id === "controls") loadAudio();
+          if (id === "controls") {
+            loadAudio();
+            loadObs();
+          }
           draw();
         });
         if (id === tab) b.setAttribute("aria-current", "page");
@@ -89,7 +93,7 @@ const linkState = (on, name) =>
 async function switchProfile(name) {
   await flush();
   if (state.connected) invoke("switch_profile", { name }).catch(toast);
-  else edit(() => (device().currentProfile = name), true);
+  else edit(() => m.chooseProfile(device(), name), true);
 }
 
 function pressed(b, on) {
@@ -131,7 +135,7 @@ function profilesBar() {
       },
     });
   });
-  const goTo = (make) => edit(() => (device().currentProfile = make() ?? current), true);
+  const goTo = (make) => edit(() => m.chooseProfile(device(), make() ?? current), true);
   return h(
     "div.profiles",
     null,
@@ -146,7 +150,11 @@ function profilesBar() {
         button("Nouveau", () => goTo(() => m.addProfile(device()))),
         button("Dupliquer", () => goTo(() => m.duplicateProfile(device(), current))),
         button("Renommer", startRename),
-        d.profiles.length > 1 && confirmButton("Supprimer", () => edit(() => m.deleteProfile(device(), current), true)),
+        button("Applis liées", () => {
+          selected = "profile";
+          draw();
+        }),
+        d.profiles.length > 1 && confirmButton("Supprimer", () => edit(() => m.deleteProfile(device(), current, cfg().keyboard.actions), true)),
       ),
     ),
   );
@@ -162,9 +170,13 @@ const deviceName = (id) => audio.devices.find((d) => d.id === id)?.name ?? "Pér
 
 function caption(i) {
   const turn = m.describe(profile().analog[i], deviceName);
-  const press = i < m.KNOBS ? m.describe(profile().buttons[i], deviceName) : "";
-  if (!turn && !press) return h("span.caption");
-  return h("span.caption", null, turn && h("span", null, turn), press && h("small", null, `clic : ${press}`));
+  const presses = i < m.KNOBS ? m.GESTURES.map(([list, , word]) => [word, m.describe(profile()[list][i], deviceName)]) : [];
+  return h(
+    "span.caption",
+    null,
+    turn && h("span", null, turn),
+    ...presses.map(([word, what]) => what && h("small", null, `${word} : ${what}`)),
+  );
 }
 
 /** Position et couleurs, sans reconstruire la commande. */
@@ -172,12 +184,15 @@ function paint(el, i) {
   const l = profile().lighting;
   const value = state.positions[i];
   const slider = i - m.KNOBS;
+  // Même règle que le moteur : un effet global garde ses couleurs.
+  const muted = state.muted[i] && l.mode === "custom" && cfg().settings.mutedColor;
+  el.classList.toggle("muted", Boolean(muted));
   el.style.setProperty("--at", (value ?? 0) / 255);
   if (slider < 0) {
-    el.style.setProperty("--led", m.faceColor(l, l.knobs[i], value, i / 9));
+    el.style.setProperty("--led", muted || m.faceColor(l, l.knobs[i], value, i / 9));
   } else {
     el.style.setProperty("--led", m.faceColor(l, { mode: "static", color: l.sliderLabels[slider] }, value, i / 9));
-    el.style.setProperty("--led2", m.faceColor(l, l.sliders[slider], value, i / 9));
+    el.style.setProperty("--led2", muted || m.faceColor(l, l.sliders[slider], value, i / 9));
   }
 }
 
@@ -229,6 +244,27 @@ function suggest(value, options, onpick, props = {}) {
   const input = text(value, onpick, props);
   input.setAttribute("list", id);
   return h("span.suggest", null, input, h("datalist", { id }, ...options.map((o) => h("option", { value: o }))));
+}
+
+/** Nom d'une scène ou d'une source d'OBS. `list` : "scenes" ou "sources". */
+function obsField(label, list, value, onpick) {
+  const input = suggest(value, obs[list], onpick, { onfocus: loadObs });
+  input.querySelector("datalist").dataset.obs = list;
+  const hint = m.obsHint(cfg().settings.obs.enabled, obs.status);
+  return [field(label, input), h("p.hint.under.obs-hint", { hidden: !hint }, hint)];
+}
+
+/** Met à jour suggestions et mots sur place : le champ en cours de saisie n'est pas redessiné. */
+async function loadObs() {
+  obs = await invoke("obs_lists").catch(() => obs);
+  for (const el of document.querySelectorAll("datalist[data-obs]")) {
+    el.replaceChildren(...obs[el.dataset.obs].map((o) => h("option", { value: o })));
+  }
+  const hint = m.obsHint(cfg().settings.obs.enabled, obs.status);
+  for (const el of document.querySelectorAll(".obs-hint")) {
+    el.textContent = hint;
+    el.hidden = !hint;
+  }
 }
 
 const deviceOptions = (withDefault) => [
@@ -314,7 +350,7 @@ const FIELDS = {
     field("Ampoule ou groupe", lightPicker(a.target, set("target"))),
     h("p.hint.under", null, "Tout en bas éteint. Rien n'est envoyé tant que la commande n'a pas bougé."),
   ],
-  obsSourceVolume: (a, set) => [field("Source audio", text(a.source, set("source")))],
+  obsSourceVolume: (a, set) => obsField("Source audio", "sources", a.source, set("source")),
   media: (a, set) => [
     field("Touche", select(a.key, [["playPause", "Lecture ou pause"], ["prev", "Précédent"], ["next", "Suivant"], ["stop", "Stop"], ["mute", "Muet"]], set("key"))),
   ],
@@ -357,7 +393,7 @@ const FIELDS = {
     a.target.kind === "named" &&
       field("Nom", suggest(a.target.name, audio.apps, (name) => set("target")({ kind: "named", name }), { placeholder: "jeu.exe" })),
   ],
-  obsSetScene: (a, set) => [field("Scène", text(a.scene, set("scene")))],
+  obsSetScene: (a, set) => obsField("Scène", "scenes", a.scene, set("scene")),
   keyboardMode: (a, set) => [
     field("Mode", select(a.name, cfg().keyboard.modes.map((k) => [k.name, k.name]), set("name"))),
     checkRow("Un second appui revient au premier mode", Boolean(a.toggle), set("toggle")),
@@ -366,7 +402,7 @@ const FIELDS = {
   keyboardLayer: (a, set) => [field("Couche", select(a.layer, keyboard.layerOptions(), set("layer")))],
   keyboardProfile: (a, set) => [field("Profil", select(a.name, cfg().keyboard.profiles.map((p) => [p.name, p.name]), set("name")))],
   obsMuteSource: (a, set) => [
-    field("Source audio", text(a.source, set("source"))),
+    ...obsField("Source audio", "sources", a.source, set("source")),
     field("Effet", select(a.mode, MUTE, set("mode"))),
   ],
   govee: (a, set, get) => {
@@ -529,6 +565,39 @@ const slotEditor = (title, list, types) => {
   return actionEditor(title, () => profile()[list][i], (a) => (profile()[list][i] = a), types);
 };
 
+function pressEditors(i) {
+  const waits = Boolean(profile().double[i]);
+  return [
+    ...m.GESTURES.map(([list, title]) => slotEditor(title, list, m.BUTTON_TYPES)),
+    waits && h("p.hint", null, "Le clic simple attend un tiers de seconde, le temps de reconnaître un double-clic."),
+  ];
+}
+
+/** Applications qui activent le profil quand elles passent au premier plan. */
+function linkedApps() {
+  const { name, apps } = profile();
+  return [
+    h("h1", null, `Profil ${name}`),
+    h(
+      "section",
+      null,
+      h("h2", null, "Applis liées"),
+      h("p.hint", null, "Ce profil s'active quand une de ces applis passe au premier plan. En la quittant, tu retrouves le profil d'avant."),
+      ...[...apps, ""].map((app, i) =>
+        field(
+          i === 0 ? "Application" : "Et aussi",
+          suggest(app, audio.apps, (v) =>
+            edit(() => {
+              const next = [...profile().apps];
+              next[i] = v;
+              m.linkApps(device(), name, next);
+            }, true), { placeholder: "jeu.exe" }),
+        ),
+      ),
+    ),
+  ];
+}
+
 function controlsView() {
   if (!device()) {
     return h(
@@ -540,10 +609,12 @@ function controlsView() {
   const right =
     selected === "logo"
       ? globalLight()
-      : [
+      : selected === "profile"
+        ? linkedApps()
+        : [
           h("h1", null, m.controlName(selected)),
           slotEditor(selected < m.KNOBS ? "Tourner" : "Glisser", "analog", m.ANALOG_TYPES),
-          selected < m.KNOBS && slotEditor("Appuyer", "buttons", m.BUTTON_TYPES),
+          ...(selected < m.KNOBS ? pressEditors(selected) : []),
           curveEditor(selected),
           controlLight(selected),
         ];
@@ -865,6 +936,11 @@ function settingsView() {
           })
           .catch(toast),
       ),
+      check("Annoncer les changements de profil à l'écran", s().announceProfile, (v) => edit(() => (s().announceProfile = v))),
+      check("Montrer les sons coupés sur la PCPanel", s().mutedColor !== null, (on) =>
+        edit(() => (s().mutedColor = on ? "#ff0000" : null), true),
+      ),
+      s().mutedColor !== null && field("Couleur", color(s().mutedColor, (v) => edit(() => (s().mutedColor = v)))),
     ),
     h(
       "section",
@@ -969,6 +1045,12 @@ async function start() {
       const el = document.querySelector(`.ctl[data-part="${index}"]`);
       if (el) paint(el, index);
     }),
+    on("muted", (muted) => {
+      state.muted = muted;
+      for (const el of document.querySelectorAll(".ctl[data-part]")) {
+        if (el.dataset.part !== "logo") paint(el, Number(el.dataset.part));
+      }
+    }),
     on("connection", (id) => {
       state.connected = id;
       state.positions = Array(9).fill(null);
@@ -991,6 +1073,7 @@ async function start() {
   early.forEach((f) => f());
   draw();
   loadAudio();
+  loadObs();
   keyboard.load();
 }
 

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::thread;
 
+use angband_core::backend::BackendError;
 use angband_core::config::{Config, ANALOG_COUNT};
 use angband_core::engine::EngineInput;
 use angband_core::govee::{GoveeAct, Look};
@@ -11,6 +12,7 @@ use angband_core::govee_import::{convert_actions, govee_control_dir};
 use angband_core::legacy::{import_legacy, legacy_save_path};
 use angband_keyboard::Status as KeyboardStatus;
 use angband_net::browser::BrowserStatus;
+use angband_net::obs::ObsLists;
 use angband_win::audio::{self, Flow};
 use angband_win::layout;
 use serde::Serialize;
@@ -50,10 +52,16 @@ pub fn emit(app: &AppHandle, event: &str, payload: impl Serialize + Clone) {
     }
 }
 
+pub fn is_focused(app: &AppHandle) -> bool {
+    app.get_webview_window(LABEL)
+        .is_some_and(|w| w.is_focused().unwrap_or(false))
+}
+
 pub fn handler() -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         get_state,
         list_audio,
+        obs_lists,
         set_config,
         switch_profile,
         autostart,
@@ -79,6 +87,7 @@ struct UiState {
     config: Config,
     connected: Option<String>,
     positions: [Option<u8>; ANALOG_COUNT],
+    muted: [bool; ANALOG_COUNT],
     browser: BrowserStatus,
     obs_connected: bool,
     keyboard: KeyboardStatus,
@@ -96,6 +105,7 @@ fn get_state(app: AppHandle, state: State<AppState>) -> UiState {
         config: s.config.clone(),
         connected: s.connected.clone(),
         positions: s.positions,
+        muted: s.muted,
         browser: state.services.browser.status(),
         obs_connected: state.services.obs.connected(),
         keyboard: state.services.keyboard.status(),
@@ -133,6 +143,24 @@ fn list_audio() -> UiAudio {
             })
             .collect(),
     }
+}
+
+#[derive(Serialize)]
+struct UiObs {
+    /// `disabled`, `waiting` ou `connected`.
+    status: &'static str,
+    #[serde(flatten)]
+    lists: ObsLists,
+}
+
+#[tauri::command(async)]
+fn obs_lists(state: State<AppState>) -> UiObs {
+    let (status, lists) = match state.services.obs.lists() {
+        Ok(lists) => ("connected", lists),
+        Err(BackendError::Disabled(_)) => ("disabled", ObsLists::default()),
+        Err(_) => ("waiting", ObsLists::default()),
+    };
+    UiObs { status, lists }
 }
 
 fn send(state: &State<AppState>, input: EngineInput) {
