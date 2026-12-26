@@ -20,7 +20,7 @@
 ## Global Constraints
 
 - Matériel : PCPanel Pro, HID **VID `0x0483`, PID `0xA3C5`**, paquets de **64 octets** (écriture : octet de report `0x00` + 64 octets), lecture avec timeout 100 ms.
-- 9 commandes analogiques : index 0–4 = potards, 5–8 = sliders. 5 boutons : index 0–4 = clic des potards.
+- 9 commandes analogiques : index 0–4 = molettes, 5–8 = sliders. 5 boutons : index 0–4 = clic des molettes.
 - Valeurs analogiques brutes 0–255.
 - Windows 11, aucun droit administrateur à l'exécution.
 - L'import **lit** `%LOCALAPPDATA%\PCPanel Software\save.json`, ne l'écrit jamais. Config Angband : `%APPDATA%\Angband\config.json`.
@@ -211,7 +211,7 @@ Octets (zéros en fin de paquet ; couleurs brutes, sans mise à l'échelle) :
 - `AllWave` → `05 04 03 hue FF brightness speed reverse bounce`
 - `AllBreath` → `05 04 04 hue FF brightness speed`
 - `Custom` → 4 paquets, dans cet ordre :
-  1. potards `05 02` + 5 emplacements de 7 octets : Static `01 r g b 00 00 00`, VolumeGradient `02 r1 g1 b1 r2 g2 b2`
+  1. molettes `05 02` + 5 emplacements de 7 octets : Static `01 r g b 00 00 00`, VolumeGradient `02 r1 g1 b1 r2 g2 b2`
   2. étiquettes `05 01` + 4 emplacements de 7 : `01 r g b 00 00 00`
   3. sliders `05 00` + 4 emplacements de 7 : Static `01 r g b r g b`, VolumeGradient `03 r1 g1 b1 r2 g2 b2`
   4. logo `05 03` + Static `01 r g b` | Rainbow `02 FF brightness speed` | Breath `03 hue FF brightness speed`
@@ -358,7 +358,7 @@ Choix fixés :
 
 **Files:**
 - Modify: `app/src/main.rs`, `app/Cargo.toml`, `app/tauri.conf.json`, `app/capabilities/default.json`
-- Create: `app/src/official.rs`, `app/src/bootstrap.rs`, `app/icons/` (icône simple : un potard stylisé)
+- Create: `app/src/official.rs`, `app/src/bootstrap.rs`, `app/icons/` (icône simple : une molette stylisée)
 
 **Interfaces:**
 - Consumes: `store::{load, save, config_path}`, `legacy::{import_legacy, legacy_save_path}`, `Engine`, `run_engine`, `PanelLink`, `WinBackend`.
@@ -378,7 +378,7 @@ Comportement :
 - [ ] **Step 5: Point d'étape avec Jean (manuel)** — lancer `cargo tauri dev`, accepter la désactivation de l'officiel, puis vérifier avec Jean :
   - les 3 profils apparaissent dans le menu ; bouton 1 → Salon : couleurs orange, bouton 1 → retour profile1 ;
   - slider 2 (firefox), 3 (Spotify), 4 (Discord) et slider 1 (appli au premier plan) changent le volume dans le mélangeur Windows, sans latence perceptible ;
-  - potard 4 (index 3) règle le volume général, son éclairage suit (dégradé) ;
+  - molette 4 (index 3) règle le volume général, son éclairage suit (dégradé) ;
   - boutons média précédent / lecture / suivant sur Spotify ;
   - profil Salon : sliders → ampoules Govee (via les variateurs existants), boutons 3–5 → scènes ;
   - débrancher / rebrancher la PCPanel → tout repart ;

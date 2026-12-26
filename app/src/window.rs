@@ -52,6 +52,11 @@ pub fn emit(app: &AppHandle, event: &str, payload: impl Serialize + Clone) {
     }
 }
 
+pub fn is_focused(app: &AppHandle) -> bool {
+    app.get_webview_window(LABEL)
+        .is_some_and(|w| w.is_focused().unwrap_or(false))
+}
+
 pub fn handler() -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         get_state,
@@ -82,6 +87,7 @@ struct UiState {
     config: Config,
     connected: Option<String>,
     positions: [Option<u8>; ANALOG_COUNT],
+    muted: [bool; ANALOG_COUNT],
     browser: BrowserStatus,
     obs_connected: bool,
     keyboard: KeyboardStatus,
@@ -99,6 +105,7 @@ fn get_state(app: AppHandle, state: State<AppState>) -> UiState {
         config: s.config.clone(),
         connected: s.connected.clone(),
         positions: s.positions,
+        muted: s.muted,
         browser: state.services.browser.status(),
         obs_connected: state.services.obs.connected(),
         keyboard: state.services.keyboard.status(),

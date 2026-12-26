@@ -122,3 +122,41 @@ test("le mot sous un champ OBS dit pourquoi la liste manque", () => {
   assert.equal(m.obsHint(true, "connected"), "");
   assert.equal(m.obsHint(true, null), "");
 });
+
+test("maintien et double-clic suivent aussi les noms", () => {
+  const c = config();
+  const d = c.devices.S;
+  d.profiles[0].hold[2] = { type: "profile", name: "B" };
+  d.profiles[0].double[2] = { type: "govee", target: "Cheminée", op: { kind: "toggle" } };
+  assert.ok(m.renameLight(c, "Cheminée", "Âtre"));
+  assert.equal(d.profiles[0].double[2].target, "Âtre");
+  m.renameProfile(d, "B", "Jeu");
+  assert.equal(d.profiles[0].hold[2].name, "Jeu");
+  const keys = [{ name: "k", action: { type: "profile", name: "Jeu" } }];
+  m.deleteProfile(d, "Jeu", keys);
+  assert.equal(d.profiles[0].hold[2], null);
+  assert.equal(keys[0].action, null);
+});
+
+test("une appli n'active qu'un seul profil", () => {
+  const d = config().devices.S;
+  m.linkApps(d, "A", ["jeu.exe", " JEU.exe ", "", "obs.exe"]);
+  assert.deepEqual(d.profiles[0].apps, ["JEU.exe", "obs.exe"]);
+  m.linkApps(d, "B", ["Obs.exe"]);
+  assert.deepEqual(d.profiles.map((p) => p.apps), [["JEU.exe"], ["Obs.exe"]]);
+  m.duplicateProfile(d, "A");
+  assert.deepEqual(d.profiles[1].apps, []);
+});
+
+test("profil d'avant l'appli : suivi au renommage, repris à la suppression, oublié au choix", () => {
+  const d = config().devices.S;
+  d.autoFrom = "A";
+  m.renameProfile(d, "A", "Maison");
+  assert.equal(d.autoFrom, "Maison");
+  m.deleteProfile(d, "B");
+  assert.equal(d.currentProfile, "Maison");
+  assert.equal(d.autoFrom, undefined);
+  d.autoFrom = "Maison";
+  m.chooseProfile(d, "Maison");
+  assert.equal(d.autoFrom, undefined);
+});

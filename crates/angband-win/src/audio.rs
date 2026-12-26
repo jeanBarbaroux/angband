@@ -1,7 +1,7 @@
 //! Volume et muet des applications et périphériques (WASAPI).
 
 use angband_core::backend::{BackendError, BackendResult};
-use angband_core::config::MuteMode;
+use angband_core::config::{AnalogAction, MuteMode, ANALOG_COUNT};
 use windows::core::{Interface, HSTRING, PCWSTR};
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
@@ -161,6 +161,52 @@ impl WinAudio {
         }
     }
 
+    /// Pour chaque commande, `true` si l'appli ou le périphérique qu'elle règle est coupé.
+    /// Les sessions ne sont parcourues qu'une fois.
+    pub fn muted(&self, actions: &[Option<AnalogAction>; ANALOG_COUNT]) -> [bool; ANALOG_COUNT] {
+        let apps = |a: &AnalogAction| matches!(a, AnalogAction::AppVolume { .. } | AnalogAction::FocusVolume);
+        let sessions = if actions.iter().flatten().any(apps) {
+            self.session_mutes()
+        } else {
+            vec![]
+        };
+        std::array::from_fn(|i| match &actions[i] {
+            Some(AnalogAction::AppVolume { apps, device }) => all_muted(&sessions, apps, device.as_deref()),
+            Some(AnalogAction::FocusVolume) => foreground_exe().is_some_and(|exe| all_muted(&sessions, &[exe], None)),
+            Some(AnalogAction::DeviceVolume { device }) => self
+                .endpoint(device.as_deref())
+                .and_then(|ep| unsafe { ep.GetMute() }.map_err(os))
+                .is_ok_and(|m| m.as_bool()),
+            _ => false,
+        })
+    }
+
+    fn session_mutes(&self) -> Vec<SessionMute> {
+        let mut out = Vec::new();
+        for d in self.devices(eRender) {
+            unsafe {
+                let device = d.GetId().ok().and_then(|id| id.to_string().ok()).unwrap_or_default();
+                let Ok(mgr) = d.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else {
+                    continue;
+                };
+                let Ok(list) = mgr.GetSessionEnumerator() else { continue };
+                for i in 0..list.GetCount().unwrap_or(0) {
+                    let Ok(ctl) = list.GetSession(i) else { continue };
+                    let pid = ctl.cast::<IAudioSessionControl2>().and_then(|c| c.GetProcessId());
+                    let muted = ctl.cast::<ISimpleAudioVolume>().and_then(|v| v.GetMute());
+                    if let (Some(exe), Ok(muted)) = (pid.ok().and_then(exe_of_pid), muted) {
+                        out.push(SessionMute {
+                            device: device.clone(),
+                            exe,
+                            muted: muted.as_bool(),
+                        });
+                    }
+                }
+            }
+        }
+        out
+    }
+
     pub fn set_default_device(&mut self, id: &str) -> BackendResult {
         self.device(Some(id))?;
         unsafe {
@@ -191,6 +237,22 @@ impl WinAudio {
             .to_owned();
         self.set_default_device(&next)
     }
+}
+
+struct SessionMute {
+    device: String,
+    exe: String,
+    muted: bool,
+}
+
+/// Une appli peut avoir plusieurs sessions : elle n'est coupée que si toutes le sont.
+fn all_muted(sessions: &[SessionMute], apps: &[String], device: Option<&str>) -> bool {
+    let mut ours = sessions
+        .iter()
+        .filter(|s| device.is_none_or(|d| s.device.eq_ignore_ascii_case(d)))
+        .filter(|s| apps.iter().any(|a| matches_exe(&s.exe, a)))
+        .peekable();
+    ours.peek().is_some() && ours.all(|s| s.muted)
 }
 
 /// Périphériques audio actifs (sorties et entrées).
@@ -269,10 +331,45 @@ mod tests {
     }
 
     #[test]
+    fn app_is_muted_only_when_all_its_sessions_are() {
+        let session = |device: &str, exe: &str, muted| SessionMute {
+            device: device.into(),
+            exe: format!(r"C:\x\{exe}"),
+            muted,
+        };
+        let s = [
+            session("casque", "Discord.exe", true),
+            session("enceintes", "discord.exe", false),
+            session("casque", "jeu.exe", true),
+        ];
+        let muted = |app: &str, device| all_muted(&s, &[app.to_owned()], device);
+        assert!(!muted("discord.exe", None));
+        assert!(muted("discord.exe", Some("CASQUE")));
+        assert!(muted("jeu.exe", None));
+        assert!(!muted("absent.exe", None), "une appli fermée n'est pas « coupée »");
+    }
+
+    #[test]
     #[cfg_attr(not(feature = "hw"), ignore)]
     fn lists_default_render_device() {
         let _audio = WinAudio::new().unwrap();
         assert!(list_devices().iter().any(|d| d.flow == Flow::Render));
+    }
+
+    #[test]
+    #[cfg_attr(not(feature = "hw"), ignore)]
+    fn reads_mutes_fast_enough_to_poll() {
+        let audio = WinAudio::new().unwrap();
+        let mut actions: [Option<AnalogAction>; ANALOG_COUNT] = Default::default();
+        actions[0] = Some(AnalogAction::DeviceVolume { device: None });
+        actions[1] = Some(AnalogAction::FocusVolume);
+        let expected = unsafe { audio.endpoint(None).unwrap().GetMute() }.unwrap().as_bool();
+        let start = std::time::Instant::now();
+        let muted = audio.muted(&actions);
+        let took = start.elapsed();
+        println!("{took:?}");
+        assert_eq!(muted[0], expected);
+        assert!(took < std::time::Duration::from_millis(200), "{took:?}");
     }
 
     #[test]

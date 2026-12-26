@@ -12,7 +12,7 @@ let state = null;
 let audio = { apps: [], devices: [] };
 let obs = { status: null, scenes: [], sources: [] };
 let tab = "controls";
-/** Commande choisie sur le schéma : 0–8, ou "logo". */
+/** Volet de droite : commande choisie sur le schéma (0–8), "logo", ou "profile". */
 let selected = 5;
 let renaming = false;
 /** Élément ouvert dans l'onglet Ampoules : liste et nom (ou identifiant). */
@@ -93,7 +93,7 @@ const linkState = (on, name) =>
 async function switchProfile(name) {
   await flush();
   if (state.connected) invoke("switch_profile", { name }).catch(toast);
-  else edit(() => (device().currentProfile = name), true);
+  else edit(() => m.chooseProfile(device(), name), true);
 }
 
 function pressed(b, on) {
@@ -135,7 +135,7 @@ function profilesBar() {
       },
     });
   });
-  const goTo = (make) => edit(() => (device().currentProfile = make() ?? current), true);
+  const goTo = (make) => edit(() => m.chooseProfile(device(), make() ?? current), true);
   return h(
     "div.profiles",
     null,
@@ -150,7 +150,11 @@ function profilesBar() {
         button("Nouveau", () => goTo(() => m.addProfile(device()))),
         button("Dupliquer", () => goTo(() => m.duplicateProfile(device(), current))),
         button("Renommer", startRename),
-        d.profiles.length > 1 && confirmButton("Supprimer", () => edit(() => m.deleteProfile(device(), current), true)),
+        button("Applis liées", () => {
+          selected = "profile";
+          draw();
+        }),
+        d.profiles.length > 1 && confirmButton("Supprimer", () => edit(() => m.deleteProfile(device(), current, cfg().keyboard.actions), true)),
       ),
     ),
   );
@@ -166,9 +170,13 @@ const deviceName = (id) => audio.devices.find((d) => d.id === id)?.name ?? "Pér
 
 function caption(i) {
   const turn = m.describe(profile().analog[i], deviceName);
-  const press = i < m.KNOBS ? m.describe(profile().buttons[i], deviceName) : "";
-  if (!turn && !press) return h("span.caption");
-  return h("span.caption", null, turn && h("span", null, turn), press && h("small", null, `clic : ${press}`));
+  const presses = i < m.KNOBS ? m.GESTURES.map(([list, , word]) => [word, m.describe(profile()[list][i], deviceName)]) : [];
+  return h(
+    "span.caption",
+    null,
+    turn && h("span", null, turn),
+    ...presses.map(([word, what]) => what && h("small", null, `${word} : ${what}`)),
+  );
 }
 
 /** Position et couleurs, sans reconstruire la commande. */
@@ -176,12 +184,15 @@ function paint(el, i) {
   const l = profile().lighting;
   const value = state.positions[i];
   const slider = i - m.KNOBS;
+  // Même règle que le moteur : un effet global garde ses couleurs.
+  const muted = state.muted[i] && l.mode === "custom" && cfg().settings.mutedColor;
+  el.classList.toggle("muted", Boolean(muted));
   el.style.setProperty("--at", (value ?? 0) / 255);
   if (slider < 0) {
-    el.style.setProperty("--led", m.faceColor(l, l.knobs[i], value, i / 9));
+    el.style.setProperty("--led", muted || m.faceColor(l, l.knobs[i], value, i / 9));
   } else {
     el.style.setProperty("--led", m.faceColor(l, { mode: "static", color: l.sliderLabels[slider] }, value, i / 9));
-    el.style.setProperty("--led2", m.faceColor(l, l.sliders[slider], value, i / 9));
+    el.style.setProperty("--led2", muted || m.faceColor(l, l.sliders[slider], value, i / 9));
   }
 }
 
@@ -554,6 +565,39 @@ const slotEditor = (title, list, types) => {
   return actionEditor(title, () => profile()[list][i], (a) => (profile()[list][i] = a), types);
 };
 
+function pressEditors(i) {
+  const waits = Boolean(profile().double[i]);
+  return [
+    ...m.GESTURES.map(([list, title]) => slotEditor(title, list, m.BUTTON_TYPES)),
+    waits && h("p.hint", null, "Le clic simple attend un tiers de seconde, le temps de reconnaître un double-clic."),
+  ];
+}
+
+/** Applications qui activent le profil quand elles passent au premier plan. */
+function linkedApps() {
+  const { name, apps } = profile();
+  return [
+    h("h1", null, `Profil ${name}`),
+    h(
+      "section",
+      null,
+      h("h2", null, "Applis liées"),
+      h("p.hint", null, "Ce profil s'active quand une de ces applis passe au premier plan. En la quittant, tu retrouves le profil d'avant."),
+      ...[...apps, ""].map((app, i) =>
+        field(
+          i === 0 ? "Application" : "Et aussi",
+          suggest(app, audio.apps, (v) =>
+            edit(() => {
+              const next = [...profile().apps];
+              next[i] = v;
+              m.linkApps(device(), name, next);
+            }, true), { placeholder: "jeu.exe" }),
+        ),
+      ),
+    ),
+  ];
+}
+
 function controlsView() {
   if (!device()) {
     return h(
@@ -565,10 +609,12 @@ function controlsView() {
   const right =
     selected === "logo"
       ? globalLight()
-      : [
+      : selected === "profile"
+        ? linkedApps()
+        : [
           h("h1", null, m.controlName(selected)),
           slotEditor(selected < m.KNOBS ? "Tourner" : "Glisser", "analog", m.ANALOG_TYPES),
-          selected < m.KNOBS && slotEditor("Appuyer", "buttons", m.BUTTON_TYPES),
+          ...(selected < m.KNOBS ? pressEditors(selected) : []),
           curveEditor(selected),
           controlLight(selected),
         ];
@@ -890,6 +936,11 @@ function settingsView() {
           })
           .catch(toast),
       ),
+      check("Annoncer les changements de profil à l'écran", s().announceProfile, (v) => edit(() => (s().announceProfile = v))),
+      check("Montrer les sons coupés sur la PCPanel", s().mutedColor !== null, (on) =>
+        edit(() => (s().mutedColor = on ? "#ff0000" : null), true),
+      ),
+      s().mutedColor !== null && field("Couleur", color(s().mutedColor, (v) => edit(() => (s().mutedColor = v)))),
     ),
     h(
       "section",
@@ -993,6 +1044,12 @@ async function start() {
       state.positions[index] = value;
       const el = document.querySelector(`.ctl[data-part="${index}"]`);
       if (el) paint(el, index);
+    }),
+    on("muted", (muted) => {
+      state.muted = muted;
+      for (const el of document.querySelectorAll(".ctl[data-part]")) {
+        if (el.dataset.part !== "logo") paint(el, Number(el.dataset.part));
+      }
     }),
     on("connection", (id) => {
       state.connected = id;

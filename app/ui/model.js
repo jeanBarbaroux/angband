@@ -21,7 +21,7 @@ export function uniqueName(base, taken) {
   for (let n = 2; ; n++) if (!used.has(slug(`${base} ${n}`))) return `${base} ${n}`;
 }
 
-export const controlName = (i) => (i < KNOBS ? `Potard ${i + 1}` : `Slider ${i - KNOBS + 1}`);
+export const controlName = (i) => (i < KNOBS ? `Molette ${i + 1}` : `Slider ${i - KNOBS + 1}`);
 
 /** Mot sous un champ OBS quand il n'y a pas de liste. `status` : réponse de `obs_lists`, `null` avant la première. */
 export function obsHint(enabled, status) {
@@ -32,12 +32,39 @@ export function obsHint(enabled, status) {
 
 // --- Profils -----------------------------------------------------------------
 
+/** Les trois gestes d'un bouton : liste du profil, titre de l'éditeur, mot sur la façade. */
+export const GESTURES = [
+  ["buttons", "Appuyer", "clic"],
+  ["hold", "Maintenir", "maintien"],
+  ["double", "Double-clic", "double"],
+];
+
+const presses = (profile) => GESTURES.flatMap(([list]) => profile[list]);
+
+/** Profil choisi à la main : le profil d'avant l'appli n'est plus à reprendre. */
+export function chooseProfile(device, name) {
+  device.currentProfile = name;
+  delete device.autoFrom;
+}
+
+/** Lie une appli à ce profil, et la retire des autres. */
+export function linkApps(device, name, apps) {
+  const wanted = [...new Map(apps.map((a) => a.trim()).filter(Boolean).map((a) => [a.toLowerCase(), a])).values()];
+  const taken = new Set(wanted.map((a) => a.toLowerCase()));
+  for (const p of device.profiles) {
+    p.apps = p.name === name ? wanted : p.apps.filter((a) => !taken.has(a.trim().toLowerCase()));
+  }
+}
+
 export function emptyProfile(name) {
   const off = () => ({ mode: "static", color: "#000000" });
   return {
     name,
     analog: Array(9).fill(null),
     buttons: Array(5).fill(null),
+    hold: Array(5).fill(null),
+    double: Array(5).fill(null),
+    apps: [],
     controls: Array.from({ length: 9 }, () => ({
       minTrim: 0,
       maxTrim: 100,
@@ -69,6 +96,7 @@ export function duplicateProfile(device, name) {
   if (at < 0) return null;
   const copy = clone(device.profiles[at]);
   copy.name = uniqueName(`${name} (copie)`, device.profiles.map((p) => p.name));
+  copy.apps = []; // une appli n'active qu'un profil
   device.profiles.splice(at + 1, 0, copy);
   return copy.name;
 }
@@ -79,21 +107,24 @@ export function renameProfile(device, from, to, keyActions = []) {
   if (!to || device.profiles.some((p) => p.name === to)) return false;
   for (const p of device.profiles) {
     if (p.name === from) p.name = to;
-    for (const b of p.buttons) if (b?.type === "profile" && b.name === from) b.name = to;
+    for (const b of presses(p)) if (b?.type === "profile" && b.name === from) b.name = to;
   }
   for (const { action } of keyActions) if (action?.type === "profile" && action.name === from) action.name = to;
   if (device.currentProfile === from) device.currentProfile = to;
+  if (device.autoFrom === from) device.autoFrom = to;
   return true;
 }
 
-/** Le dernier profil ne se supprime pas. Les boutons qui y menaient n'ont plus d'action. */
-export function deleteProfile(device, name) {
+/** Le dernier profil ne se supprime pas. Les boutons et les touches qui y menaient n'ont plus d'action. */
+export function deleteProfile(device, name, keyActions = []) {
   if (device.profiles.length < 2) return false;
   device.profiles = device.profiles.filter((p) => p.name !== name);
   for (const p of device.profiles) {
-    p.buttons = p.buttons.map((b) => (b?.type === "profile" && b.name === name ? null : b));
+    for (const [list] of GESTURES) p[list] = p[list].map((b) => (b?.type === "profile" && b.name === name ? null : b));
   }
-  if (device.currentProfile === name) device.currentProfile = device.profiles[0].name;
+  for (const k of keyActions) if (k.action?.type === "profile" && k.action.name === name) k.action = null;
+  if (device.autoFrom === name) delete device.autoFrom;
+  if (device.currentProfile === name) chooseProfile(device, device.autoFrom ?? device.profiles[0].name);
   return true;
 }
 
@@ -101,7 +132,7 @@ export function deleteProfile(device, name) {
 
 function* actions(config) {
   for (const d of Object.values(config.devices)) {
-    for (const p of d.profiles) yield* [...p.analog, ...p.buttons].filter(Boolean);
+    for (const p of d.profiles) yield* [...p.analog, ...presses(p)].filter(Boolean);
   }
   for (const k of config.keyboard?.actions ?? []) if (k.action) yield k.action;
 }

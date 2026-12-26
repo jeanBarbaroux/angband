@@ -1,10 +1,10 @@
 //! Moteur : transforme les événements de la PCPanel en actions, gère les profils.
 
 use std::collections::{HashMap, HashSet};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use angband_hid::{DeviceEvent, InputEvent};
-use crossbeam_channel::{Receiver, Sender};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 
 use crate::backend::{Backend, BackendError, BackendResult, External};
 use crate::config::*;
@@ -15,6 +15,14 @@ use crate::lighting_pro::encode_pro;
 
 /// Course minimale (sur 255, soit 2 %) avant qu'une commande prenne la main sur une ampoule.
 const TAKEOVER: u8 = 6;
+/// Durée d'appui à partir de laquelle un bouton est « maintenu ».
+const HOLD: Duration = Duration::from_millis(500);
+/// Attente du second appui d'un double-clic, après le premier relâchement.
+const DOUBLE: Duration = Duration::from_millis(300);
+/// Le son peut être coupé ailleurs que dans Angband : l'état est relu à ce rythme.
+const MUTE_POLL: Duration = Duration::from_secs(1);
+/// Régler Angband ne doit pas quitter le profil qu'on est en train de régler.
+const OWN_EXE: &str = "angband.exe";
 
 #[derive(Debug, Clone, PartialEq)]
 #[allow(clippy::large_enum_variant)] // une config entière circule rarement
@@ -36,11 +44,21 @@ pub enum EngineInput {
 #[derive(Debug, Clone, PartialEq)]
 #[allow(clippy::large_enum_variant)] // une config entière circule rarement
 pub enum EngineOutput {
-    ProfileChanged { serial: String, name: String },
+    ProfileChanged {
+        serial: String,
+        name: String,
+    },
     ConfigChanged(Config),
-    Connection { serial: Option<String> },
-    Analog { index: u8, value: u8 },
+    Connection {
+        serial: Option<String>,
+    },
+    Analog {
+        index: u8,
+        value: u8,
+    },
     KeyboardMode(String),
+    /// Commandes dont le son est coupé.
+    Muted([bool; ANALOG_COUNT]),
 }
 
 pub struct Engine<B: Backend> {
@@ -53,6 +71,31 @@ pub struct Engine<B: Backend> {
     rest: [Rest; ANALOG_COUNT],
     failing: HashSet<String>,
     mode: ModeState,
+    presses: [Press; BUTTON_COUNT],
+    muted: [bool; ANALOG_COUNT],
+    /// Dernier état envoyé dans les sorties.
+    reported_muted: [bool; ANALOG_COUNT],
+    /// Prochaine lecture de l'état coupé ; `None` : dès que possible.
+    next_mute_check: Option<Instant>,
+    /// Dernière application au premier plan, hors Angband.
+    focused: Option<String>,
+}
+
+/// Où en est un bouton qui a une action de maintien ou de double-clic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Press {
+    #[default]
+    Idle,
+    Down(Instant),
+    /// Relâché une fois : un second appui ferait un double-clic.
+    Released(Instant),
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Gesture {
+    Click,
+    Hold,
+    Double,
 }
 
 /// Règle « le premier mouvement prend la main » pour les ampoules.
@@ -74,6 +117,11 @@ impl<B: Backend> Engine<B> {
             rest: [Rest::Unknown; ANALOG_COUNT],
             failing: HashSet::new(),
             mode: ModeState::default(),
+            presses: Default::default(),
+            muted: Default::default(),
+            reported_muted: Default::default(),
+            next_mute_check: None,
+            focused: None,
         }
     }
 
@@ -83,6 +131,7 @@ impl<B: Backend> Engine<B> {
 
     pub fn handle(&mut self, input: EngineInput, now: Instant) -> Vec<EngineOutput> {
         let mut out = Vec::new();
+        self.finish_gestures(now, &mut out);
         match input {
             EngineInput::Device(DeviceEvent::Connected { serial }) => {
                 if !self.config.devices.contains_key(&serial) {
@@ -92,6 +141,7 @@ impl<B: Backend> Engine<B> {
                             display_name: "PCPanel Pro".into(),
                             profiles: vec![Profile::empty("profile1")],
                             current_profile: "profile1".into(),
+                            auto_from: None,
                         },
                     );
                     out.push(EngineOutput::ConfigChanged(self.config.clone()));
@@ -106,12 +156,17 @@ impl<B: Backend> Engine<B> {
                 }
                 self.active = Some(serial.clone());
                 self.positions = [None; ANALOG_COUNT];
+                self.presses = Default::default();
                 self.release_control();
                 self.relight();
                 out.push(EngineOutput::Connection { serial: Some(serial) });
+                if let Some(exe) = self.focused.clone() {
+                    self.follow_app(&exe, &mut out);
+                }
             }
             EngineInput::Device(DeviceEvent::Disconnected) => {
                 self.active = None;
+                self.presses = Default::default();
                 out.push(EngineOutput::Connection { serial: None });
             }
             EngineInput::Device(DeviceEvent::Input { input, initial }) => {
@@ -144,6 +199,7 @@ impl<B: Backend> Engine<B> {
                 if let Some(dev) = self.active.as_ref().and_then(|s| self.config.devices.get_mut(s)) {
                     dev.repair_current();
                 }
+                self.presses = Default::default();
                 self.release_control();
                 self.failing.clear();
                 self.relight();
@@ -180,12 +236,60 @@ impl<B: Backend> Engine<B> {
             }
             EngineInput::KeyboardMode(name) => self.set_mode(&name, &mut out),
             EngineInput::Focus(exe) => {
+                if !exe.eq_ignore_ascii_case(OWN_EXE) {
+                    self.follow_app(&exe, &mut out);
+                    self.focused = Some(exe.clone());
+                }
                 if let Some(name) = self.mode.on_focus(&self.config.keyboard, &exe) {
                     self.set_mode(&name, &mut out);
                 }
             }
         }
         out
+    }
+
+    /// Prochain moment où `tick` aura quelque chose à faire.
+    pub fn next_deadline(&self) -> Option<Instant> {
+        let presses = (0..BUTTON_COUNT).filter_map(|i| self.press_deadline(i).map(|(at, _)| at));
+        let mutes = self
+            .watches_mutes()
+            .then(|| self.next_mute_check.unwrap_or_else(Instant::now));
+        presses.chain(mutes).min()
+    }
+
+    /// À appeler après chaque lot et à chaque échéance.
+    pub fn tick(&mut self, now: Instant) -> Vec<EngineOutput> {
+        let mut out = Vec::new();
+        self.finish_gestures(now, &mut out);
+        if self.next_mute_check.is_none_or(|at| now >= at) {
+            self.next_mute_check = Some(now + MUTE_POLL);
+            let muted = self.read_mutes();
+            if muted != self.muted {
+                self.light(muted);
+            }
+        }
+        if self.muted != self.reported_muted {
+            self.reported_muted = self.muted;
+            out.push(EngineOutput::Muted(self.muted));
+        }
+        out
+    }
+
+    /// Profil de l'application au premier plan, ou retour à celui d'avant.
+    fn follow_app(&mut self, exe: &str, out: &mut Vec<EngineOutput>) {
+        let Some(dev) = self.active.as_ref().and_then(|s| self.config.devices.get_mut(s)) else {
+            return;
+        };
+        let wanted = dev.profile_for_app(exe).map(|p| p.name.clone());
+        let (name, home) = match wanted {
+            Some(name) if name == dev.current_profile => return,
+            Some(name) => (name, dev.auto_from.take().or(Some(dev.current_profile.clone()))),
+            None => match dev.auto_from.take() {
+                Some(home) => (home, None),
+                None => return,
+            },
+        };
+        self.change_profile(&name, home, out);
     }
 
     fn set_mode(&mut self, name: &str, out: &mut Vec<EngineOutput>) {
@@ -242,9 +346,44 @@ impl<B: Backend> Engine<B> {
     }
 
     fn relight(&mut self) {
-        if let Some(p) = self.profile() {
-            let packets = encode_pro(&p.lighting);
-            self.backend.send_lighting(packets);
+        // `tick` signalera un éventuel changement ; ici, on évite seulement un éclair de couleur.
+        let muted = self.read_mutes();
+        self.next_mute_check = None;
+        self.light(muted);
+    }
+
+    /// Envoie l'éclairage du profil, avec la couleur « coupé » par-dessus.
+    fn light(&mut self, muted: [bool; ANALOG_COUNT]) {
+        let color = self.config.settings.muted_color;
+        let Some(p) = self.profile() else { return };
+        let mut lighting = p.lighting.clone();
+        if let Some(color) = color {
+            for i in (0..ANALOG_COUNT).filter(|&i| muted[i]) {
+                match i.checked_sub(KNOB_COUNT) {
+                    None => lighting.knobs[i] = KnobLight::Static { color },
+                    Some(s) => lighting.sliders[s] = SliderLight::Static { color },
+                }
+            }
+        }
+        self.backend.send_lighting(encode_pro(&lighting));
+        self.muted = muted;
+    }
+
+    /// Inutile de lire l'état du son si aucune lumière ne peut le montrer.
+    fn watches_mutes(&self) -> bool {
+        self.config.settings.muted_color.is_some()
+            && self
+                .profile()
+                .is_some_and(|p| p.lighting.mode == LightingMode::Custom && p.analog.iter().any(Option::is_some))
+    }
+
+    fn read_mutes(&mut self) -> [bool; ANALOG_COUNT] {
+        match self.profile() {
+            Some(p) if self.watches_mutes() => {
+                let actions = p.analog.clone();
+                self.backend.muted(&actions)
+            }
+            _ => Default::default(),
         }
     }
 
@@ -308,12 +447,61 @@ impl<B: Backend> Engine<B> {
             return;
         }
         let window = p.controls[i].button_debounce_ms;
-        let action = p.buttons[i].clone();
-        if !self.debouncer.accept(i, pressed, now, window) {
-            return;
+        let (has_hold, has_double) = (p.hold[i].is_some(), p.double[i].is_some());
+        if pressed {
+            if !self.debouncer.accept(i, pressed, now, window) {
+                return;
+            }
+            if let Press::Released(_) = self.presses[i] {
+                self.presses[i] = Press::Idle;
+                self.run_gesture(i, Gesture::Double, out);
+            } else if has_hold || has_double {
+                self.presses[i] = Press::Down(now);
+            } else {
+                // Sans autre geste possible, le clic part à l'appui, sans attente.
+                self.run_gesture(i, Gesture::Click, out);
+            }
+        } else if let Press::Down(_) = self.presses[i] {
+            if has_double {
+                self.presses[i] = Press::Released(now);
+            } else {
+                self.presses[i] = Press::Idle;
+                self.run_gesture(i, Gesture::Click, out);
+            }
         }
-        let Some(action) = action else { return };
-        self.run_action(format!("button{i}"), &action, out);
+    }
+
+    /// Échéance d'un bouton et geste qu'elle décidera.
+    fn press_deadline(&self, i: usize) -> Option<(Instant, Gesture)> {
+        match self.presses[i] {
+            Press::Idle => None,
+            Press::Down(at) => {
+                let holds = self.profile().is_some_and(|p| p.hold[i].is_some());
+                holds.then_some((at + HOLD, Gesture::Hold))
+            }
+            Press::Released(at) => Some((at + DOUBLE, Gesture::Click)),
+        }
+    }
+
+    fn finish_gestures(&mut self, now: Instant, out: &mut Vec<EngineOutput>) {
+        for i in 0..BUTTON_COUNT {
+            if let Some((_, gesture)) = self.press_deadline(i).filter(|(at, _)| now >= *at) {
+                self.presses[i] = Press::Idle;
+                self.run_gesture(i, gesture, out);
+            }
+        }
+    }
+
+    fn run_gesture(&mut self, i: usize, gesture: Gesture, out: &mut Vec<EngineOutput>) {
+        let Some(p) = self.profile() else { return };
+        let (list, key) = match gesture {
+            Gesture::Click => (&p.buttons, "button"),
+            Gesture::Hold => (&p.hold, "hold"),
+            Gesture::Double => (&p.double, "double"),
+        };
+        if let Some(action) = list[i].clone() {
+            self.run_action(format!("{key}{i}"), &action, out);
+        }
     }
 
     fn run_action(&mut self, key: String, action: &ButtonAction, out: &mut Vec<EngineOutput>) {
@@ -378,9 +566,16 @@ impl<B: Backend> Engine<B> {
             }
         };
         self.report(key, result);
+        // L'action a pu couper ou rétablir un son : le voyant suit tout de suite.
+        self.next_mute_check = None;
     }
 
+    /// Profil choisi par l'utilisateur : il reste, quelle que soit l'application quittée ensuite.
     fn switch_profile(&mut self, name: &str, out: &mut Vec<EngineOutput>) {
+        self.change_profile(name, None, out);
+    }
+
+    fn change_profile(&mut self, name: &str, auto_from: Option<String>, out: &mut Vec<EngineOutput>) {
         let Some(serial) = self.active.clone() else { return };
         let Some(dev) = self.config.devices.get_mut(&serial) else {
             return;
@@ -390,6 +585,8 @@ impl<B: Backend> Engine<B> {
             return;
         }
         dev.current_profile = name.to_owned();
+        dev.auto_from = auto_from;
+        self.presses = Default::default();
         // Les mêmes commandes ont d'autres actions : leurs erreurs doivent être journalisées à neuf.
         self.failing.clear();
         self.release_control();
@@ -430,12 +627,23 @@ fn analog_index(input: &EngineInput) -> Option<u8> {
     }
 }
 
-/// Boucle du moteur : attend une entrée, vide la file, traite le lot.
+/// Boucle du moteur : attend une entrée ou une échéance, vide la file, traite le lot.
 pub fn run_engine<B: Backend>(mut engine: Engine<B>, rx: Receiver<EngineInput>, out: Sender<EngineOutput>) {
-    while let Ok(first) = rx.recv() {
-        let mut batch = vec![first];
+    loop {
+        let first = match engine.next_deadline() {
+            Some(at) => rx.recv_deadline(at),
+            None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        let mut batch = match first {
+            Ok(input) => vec![input],
+            Err(RecvTimeoutError::Timeout) => vec![],
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
         batch.extend(rx.try_iter());
-        for o in engine.handle_batch(batch, Instant::now()) {
+        let now = Instant::now();
+        let mut done = engine.handle_batch(batch, now);
+        done.extend(engine.tick(now));
+        for o in done {
             let _ = out.send(o);
         }
     }
@@ -465,6 +673,7 @@ mod tests {
     struct Fake {
         calls: Arc<Mutex<Vec<Call>>>,
         fail_app: Arc<Mutex<u32>>,
+        muted: Arc<Mutex<[bool; ANALOG_COUNT]>>,
     }
 
     impl Fake {
@@ -525,6 +734,9 @@ mod tests {
         }
         fn send_lighting(&mut self, packets: Vec<Packet>) {
             let _ = self.push(Call::Lighting(packets));
+        }
+        fn muted(&mut self, _: &[Option<AnalogAction>; ANALOG_COUNT]) -> [bool; ANALOG_COUNT] {
+            *self.muted.lock().unwrap()
         }
     }
 
@@ -942,5 +1154,194 @@ mod tests {
             .handle(EngineInput::KeyboardReady(Some(KeyboardProfile::default())), now)
             .is_empty());
         assert_eq!(e.config().keyboard.profiles.len(), 1);
+    }
+
+    const MS: Duration = Duration::from_millis(1);
+
+    fn release(index: u8) -> EngineInput {
+        dev(DeviceEvent::Input {
+            input: InputEvent::Button { index, pressed: false },
+            initial: false,
+        })
+    }
+
+    fn edit(e: &mut Engine<Fake>, f: impl FnOnce(&mut DeviceConfig)) {
+        let mut cfg = e.config().clone();
+        f(cfg.devices.get_mut(SERIAL).unwrap());
+        e.handle(EngineInput::ConfigReplaced(cfg), Instant::now());
+    }
+
+    /// Bouton 4 : clic → suivant ; maintien → précédent ; double-clic → lecture.
+    fn gesture_engine(hold: bool, double: bool) -> (Engine<Fake>, Fake) {
+        let (mut e, fake) = engine();
+        let media = |on: bool, key| on.then_some(ButtonAction::Media { key });
+        edit(&mut e, |d| {
+            let p = &mut d.profiles[0];
+            p.hold[4] = media(hold, MediaKey::Prev);
+            p.double[4] = media(double, MediaKey::PlayPause);
+        });
+        fake.clear();
+        (e, fake)
+    }
+
+    #[test]
+    fn hold_fires_while_still_pressed_and_replaces_the_click() {
+        let (mut e, fake) = gesture_engine(true, false);
+        let t0 = Instant::now();
+        e.handle(press(4), t0);
+        e.tick(t0 + 499 * MS);
+        assert_eq!(fake.calls(), vec![]);
+        e.tick(t0 + 500 * MS);
+        assert_eq!(fake.calls(), vec![Call::Media(MediaKey::Prev)]);
+        e.handle(release(4), t0 + 900 * MS);
+        e.tick(t0 + 2000 * MS);
+        assert_eq!(fake.calls().len(), 1, "le relâchement ne clique pas");
+    }
+
+    #[test]
+    fn short_press_clicks_on_release_when_a_hold_exists() {
+        let (mut e, fake) = gesture_engine(true, false);
+        let t0 = Instant::now();
+        e.handle(press(4), t0);
+        e.handle(release(4), t0 + 120 * MS);
+        assert_eq!(fake.calls(), vec![Call::Media(MediaKey::Next)]);
+    }
+
+    #[test]
+    fn double_click_replaces_both_clicks() {
+        let (mut e, fake) = gesture_engine(true, true);
+        let t0 = Instant::now();
+        e.handle(press(4), t0);
+        e.handle(release(4), t0 + 80 * MS);
+        e.handle(press(4), t0 + 200 * MS);
+        e.handle(release(4), t0 + 280 * MS);
+        e.tick(t0 + 2000 * MS);
+        assert_eq!(fake.calls(), vec![Call::Media(MediaKey::PlayPause)]);
+    }
+
+    #[test]
+    fn single_click_waits_for_a_possible_double() {
+        let (mut e, fake) = gesture_engine(false, true);
+        let t0 = Instant::now();
+        e.handle(press(4), t0);
+        e.handle(release(4), t0 + 80 * MS);
+        assert_eq!(e.press_deadline(4).unwrap().0, t0 + 380 * MS);
+        e.tick(t0 + 379 * MS);
+        assert_eq!(fake.calls(), vec![]);
+        // Un nouvel appui trop tardif : le premier clic part, le second recommence un geste.
+        e.handle(press(4), t0 + 400 * MS);
+        assert_eq!(fake.calls(), vec![Call::Media(MediaKey::Next)]);
+        e.handle(release(4), t0 + 450 * MS);
+        e.tick(t0 + 750 * MS);
+        assert_eq!(fake.calls().len(), 2);
+    }
+
+    #[test]
+    fn unplugging_cancels_a_pending_hold() {
+        let (mut e, fake) = gesture_engine(true, false);
+        let t0 = Instant::now();
+        e.handle(press(4), t0);
+        e.handle(dev(DeviceEvent::Disconnected), t0 + 100 * MS);
+        e.handle(dev(DeviceEvent::Connected { serial: SERIAL.into() }), t0 + 200 * MS);
+        e.tick(t0 + 2000 * MS);
+        assert!(!fake.calls().iter().any(|c| matches!(c, Call::Media(_))));
+    }
+
+    fn current(e: &Engine<Fake>) -> &str {
+        &e.config().devices[SERIAL].current_profile
+    }
+
+    fn focus(e: &mut Engine<Fake>, exe: &str) {
+        e.handle(EngineInput::Focus(exe.into()), Instant::now());
+    }
+
+    #[test]
+    fn app_brings_its_profile_then_gives_back_the_previous_one() {
+        let (mut e, _) = engine();
+        edit(&mut e, |d| {
+            d.profiles.iter_mut().find(|p| p.name == "Salon").unwrap().apps = vec!["jeu.exe".into()]
+        });
+        focus(&mut e, "firefox.exe");
+        assert_eq!(current(&e), "profile1");
+        focus(&mut e, "JEU.exe");
+        assert_eq!(current(&e), "Salon");
+        focus(&mut e, "angband.exe");
+        assert_eq!(current(&e), "Salon", "les réglages d'Angband ne comptent pas");
+        focus(&mut e, "firefox.exe");
+        assert_eq!(current(&e), "profile1");
+        assert_eq!(e.config().devices[SERIAL].auto_from, None);
+    }
+
+    #[test]
+    fn profile_chosen_by_hand_is_kept() {
+        let (mut e, _) = engine();
+        let third = e.config().devices[SERIAL].profiles[2].name.clone();
+        edit(&mut e, |d| d.profiles[1].apps = vec!["jeu.exe".into()]);
+        focus(&mut e, "jeu.exe");
+        e.handle(EngineInput::SwitchProfile(third.clone()), Instant::now());
+        focus(&mut e, "firefox.exe");
+        assert_eq!(current(&e), third);
+    }
+
+    #[test]
+    fn app_already_open_counts_when_the_panel_is_plugged_in() {
+        let (mut e, _) = engine();
+        edit(&mut e, |d| d.profiles[1].apps = vec!["jeu.exe".into()]);
+        let wanted = e.config().devices[SERIAL].profiles[1].name.clone();
+        e.handle(dev(DeviceEvent::Disconnected), Instant::now());
+        focus(&mut e, "jeu.exe");
+        assert_eq!(current(&e), "profile1");
+        e.handle(dev(DeviceEvent::Connected { serial: SERIAL.into() }), Instant::now());
+        assert_eq!(current(&e), wanted);
+    }
+
+    #[test]
+    fn muted_controls_change_color_then_get_theirs_back() {
+        let (mut e, fake) = engine();
+        edit(&mut e, |d| d.profiles[0].lighting = Lighting::default());
+        let t0 = Instant::now();
+        e.tick(t0);
+        fake.clear();
+        let mut muted = [false; ANALOG_COUNT];
+        muted[1] = true;
+        muted[6] = true;
+        *fake.muted.lock().unwrap() = muted;
+        assert!(e.tick(t0 + 500 * MS).is_empty(), "pas avant l'échéance");
+        assert_eq!(e.tick(t0 + MUTE_POLL), [EngineOutput::Muted(muted)]);
+        let red = Rgb(255, 0, 0);
+        let mut shown = Lighting::default();
+        shown.knobs[1] = KnobLight::Static { color: red };
+        shown.sliders[1] = SliderLight::Static { color: red };
+        assert_eq!(fake.calls(), vec![Call::Lighting(encode_pro(&shown))]);
+        e.tick(t0 + 2 * MUTE_POLL);
+        assert_eq!(fake.calls().len(), 1, "rien n'a changé : rien n'est renvoyé");
+        *fake.muted.lock().unwrap() = Default::default();
+        e.tick(t0 + 3 * MUTE_POLL);
+        assert_eq!(fake.calls()[1], Call::Lighting(encode_pro(&Lighting::default())));
+    }
+
+    #[test]
+    fn muted_color_can_be_turned_off() {
+        let (mut e, fake) = engine();
+        *fake.muted.lock().unwrap() = [true; ANALOG_COUNT];
+        let mut settings = e.config().settings.clone();
+        settings.muted_color = None;
+        e.handle(EngineInput::UpdateSettings(settings), Instant::now());
+        assert_eq!(e.next_deadline(), None, "plus rien à surveiller");
+        e.tick(Instant::now());
+        assert!(!fake.calls().iter().any(|c| matches!(c, Call::Lighting(_))));
+    }
+
+    #[test]
+    fn loop_fires_a_hold_without_any_new_input() {
+        let (e, fake) = gesture_engine(true, false);
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let (out, _outputs) = crossbeam_channel::unbounded();
+        let run = std::thread::spawn(move || run_engine(e, rx, out));
+        tx.send(press(4)).unwrap();
+        std::thread::sleep(HOLD + 300 * MS);
+        assert_eq!(fake.calls(), vec![Call::Media(MediaKey::Prev)]);
+        drop(tx);
+        run.join().unwrap();
     }
 }

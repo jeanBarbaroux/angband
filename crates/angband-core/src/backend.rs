@@ -2,7 +2,9 @@
 
 use angband_hid::Packet;
 
-use crate::config::{EndTarget, MediaKey, MuteMode, Rgb, VoicemeeterButton, VoicemeeterDial};
+use crate::config::{
+    AnalogAction, EndTarget, MediaKey, MuteMode, Rgb, VoicemeeterButton, VoicemeeterDial, ANALOG_COUNT,
+};
 use crate::govee::GoveeCommand;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -68,4 +70,8 @@ pub trait Backend: Send {
     fn end_program(&mut self, target: &EndTarget) -> BackendResult;
     fn external(&mut self, cmd: External) -> BackendResult;
     fn send_lighting(&mut self, packets: Vec<Packet>);
+    /// Pour chaque commande, `true` si le son qu'elle règle est coupé.
+    fn muted(&mut self, _actions: &[Option<AnalogAction>; ANALOG_COUNT]) -> [bool; ANALOG_COUNT] {
+        [false; ANALOG_COUNT]
+    }
 }

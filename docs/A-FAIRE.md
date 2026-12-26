@@ -21,7 +21,6 @@ Les six parties sont écrites. **Seule la partie 1 (le cœur) a été essayée s
 
 ### Passage à Angband
 
-- [ ] Au premier lancement, la config de Potard est reprise et Potard quitte le démarrage de Windows. Désinstaller ensuite Potard.
 - [ ] Réinstaller l'extension Firefox : son identifiant a changé avec le nom.
 
 ### Clavier, dans cet ordre
@@ -35,6 +34,13 @@ Les six parties sont écrites. **Seule la partie 1 (le cœur) a été essayée s
 - [ ] Couche chiffres, rangée du haut à droite : Salon, Chambre, preset précédent et suivant du salon. Il faut des groupes (ou ampoules) nommés « Salon » et « Chambre ».
 - [ ] Macros : « Autoriser », puis tenir les deux touches qui clignotent.
 - [ ] Débrancher et rebrancher : le profil est toujours là, sans réécriture longue.
+
+### Nouveautés de la version 0.2
+
+- [ ] Molette, « Maintenir » (une demi-seconde) et « Double-clic ». Sans ces actions, le clic part toujours à l'appui, sans attente.
+- [ ] Profil, « Applis liées » : le profil arrive avec l'appli, et celui d'avant revient quand on la quitte. Un profil choisi à la main reste.
+- [ ] Couper une appli dans Windows : sa commande passe au rouge en une seconde au plus, puis reprend sa couleur. Sans effet quand un effet global (arc-en-ciel, vague) est actif.
+- [ ] Changer de profil : son nom s'affiche en bas de l'écran, sans prendre le focus. Un jeu en plein écran exclusif peut le masquer.
 
 ### Le reste
 
@@ -55,16 +61,10 @@ Les six parties sont écrites. **Seule la partie 1 (le cœur) a été essayée s
 ## Choix à connaître
 
 - OBS passe par `tungstenite` et non `obws` : la même bibliothèque sert déjà à l'extension, et cela évite un moteur asynchrone.
+- L'état « coupé » des sources OBS et de Voicemeeter n'est pas lu : leurs commandes gardent leur couleur.
 - Sans ampoule connue, Angband n'ouvre aucun port et n'envoie rien : il faut cliquer sur « Chercher ».
 - Les ampoules connues sont interrogées toutes les 30 secondes ; deux silences de suite relancent une recherche.
 - Les sons produits par Web Audio (certains jeux) échappent au volume par site.
-
-## Idées d'amélioration proposées (non validées)
-
-- Maintien du bouton et double-clic : une deuxième action par bouton.
-- Couleur d'un potard selon le son coupé (rouge quand muet).
-- Changement de profil automatique selon l'appli au premier plan.
-- Notification discrète au changement de profil.
 
 ## Pour reprendre
 

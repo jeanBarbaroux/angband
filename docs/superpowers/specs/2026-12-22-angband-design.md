@@ -1,6 +1,6 @@
 # Angband — conception
 
-*22 décembre 2026. Le projet s'appelait « Potard » jusqu'au 23 décembre 2026.*
+*22 décembre 2026.*
 
 ## Pourquoi
 
@@ -11,13 +11,13 @@ Ce n'est **pas** un fork : ni de l'officiel, ni de l'édition communautaire `nvd
 ## Objectifs
 
 1. **Reprendre au minimum toutes les fonctions de l'officiel 2.2**, pour la PCPanel Pro.
-2. **Reprendre la config actuelle** : au premier lancement, `%LOCALAPPDATA%\PCPanel Software\save.json` est importé sans perte (les 3 profils `profile1`, `Salon`, `Chambre`, leurs actions, réglages de potards et éclairages).
+2. **Reprendre la config actuelle** : au premier lancement, `%LOCALAPPDATA%\PCPanel Software\save.json` est importé sans perte (les 3 profils `profile1`, `Salon`, `Chambre`, leurs actions, réglages de molettes et éclairages).
 3. **Govee en natif** : remplacer le bricolage actuel (`%USERPROFILE%\GoveeControl` : 9 faux `.exe` « variateurs » dont le volume sert de luminosité, `govee.js`, `govee.vbs`, `start-all.vbs`).
 4. **Volume par site web** : régler/couper le son d'un site précis (ex. youtube.com) dans Firefox, via une extension livrée avec le projet.
 
 ## Non-objectifs (v1)
 
-- PCPanel Mini et RGB, Linux, macOS. L'architecture doit seulement ne pas les rendre impossibles (le modèle d'appareil est une abstraction : nombre de potards/sliders/LEDs, protocole).
+- PCPanel Mini et RGB, Linux, macOS. L'architecture doit seulement ne pas les rendre impossibles (le modèle d'appareil est une abstraction : nombre de molettes/sliders/LEDs, protocole).
 - Les intégrations ajoutées par l'édition communautaire (Discord, Home Assistant, MQTT, Wave Link…). Elles pourront être proposées une par une plus tard.
 - Extension Chrome/Edge (plus tard possible, même code d'extension).
 - Mise à jour automatique de l'appli.
@@ -31,7 +31,7 @@ Ce n'est **pas** un fork : ni de l'officiel, ni de l'édition communautaire `nvd
 
 ## Contraintes
 
-- Matériel : PCPanel Pro (HID USB) — 5 potards cliquables, 4 sliders, LEDs RGB (potards, sliders, étiquettes de sliders, logo).
+- Matériel : PCPanel Pro (HID USB) — 5 molettes cliquables, 4 sliders, LEDs RGB (molettes, sliders, étiquettes de sliders, logo).
 - Windows 11 ; WebView2 présent (utilisé par Tauri).
 - L'officiel et Angband ne doivent pas tourner en même temps (les deux réagiraient aux commandes). Au premier lancement, Angband détecte l'officiel (processus `PCPanel.exe`, démarrage automatique) et propose de le désactiver — sans le désinstaller.
 - Firefox release n'installe durablement que des extensions signées : l'extension est signée par Mozilla en mode **non listé** (AMO « self-distribution », gratuit).
@@ -50,7 +50,7 @@ Choix fait par Claude (Jean a délégué le « comment ») ; Jean l'a validé (�
 ## Ce que voit Jean
 
 - **Icône dans la zone de notification** : démarre avec Windows (option), menu : ouvrir les réglages, profil actif (changer de profil), quitter.
-- **Fenêtre de réglages** : schéma de la PCPanel Pro reproduisant sa disposition physique. Clic sur un potard / slider / bouton de potard → panneau à droite : choix de l'action et ses paramètres, réglages de la commande (min/max, logarithmique, anti-rebond), éclairage. En haut : sélecteur de profils (créer, renommer, dupliquer, supprimer). Le schéma reflète en direct la position réelle des potards/sliders et les couleurs.
+- **Fenêtre de réglages** : schéma de la PCPanel Pro reproduisant sa disposition physique. Clic sur une molette / slider / bouton de molette → panneau à droite : choix de l'action et ses paramètres, réglages de la commande (min/max, logarithmique, anti-rebond), éclairage. En haut : sélecteur de profils (créer, renommer, dupliquer, supprimer). Le schéma reflète en direct la position réelle des molettes/sliders et les couleurs.
 - **Onglet Govee** : ampoules découvertes sur le réseau (nom, IP, modèle), renommage, « identifier » (chaque ampoule prend une couleur), groupes, presets, scènes.
 - **Onglet Navigateur** : état de la connexion de l'extension Firefox, lien d'installation, liste des sites actuellement en lecture.
 - **Onglet Réglages** : démarrage avec Windows, OBS (adresse, port, mot de passe), Voicemeeter (chemin), réimport de la config officielle.
@@ -59,14 +59,14 @@ Choix fait par Claude (Jean a délégué le « comment ») ; Jean l'a validé (�
 
 Identifiants entre parenthèses = type dans `save.json` officiel.
 
-**Potards et sliders (actions analogiques)**
+**Molettes et sliders (actions analogiques)**
 - Volume d'applis (`app_volume`) : 1 ou 2 processus, périphérique de sortie optionnel.
 - Volume de l'appli au premier plan (`focus_volume`).
 - Volume d'un périphérique (`device_volume`), sortie ou entrée (micro).
 - Volume d'une source OBS (`obs_dial`).
 - Voicemeeter, mode basique (strip/bus, gain) et avancé (paramètre libre) (`voicemeeter_dial`).
 
-**Boutons (clic sur un potard)**
+**Boutons (clic sur une molette)**
 - Raccourci clavier (`keystroke`).
 - Lancer une commande / un programme (`shortcut`).
 - Touches média (`media` : `media1`…`media5` = lecture/pause, stop, précédent, suivant, muet — mapping exact à vérifier dans la doc de l'édition communautaire, `VolumeButton`).
@@ -79,7 +79,7 @@ Identifiants entre parenthèses = type dans `save.json` officiel.
 
 **Réglages par commande** : `minTrim`, `maxTrim`, `logarithmic`, `buttonDebounce`.
 
-**Éclairage** : modes globaux (CUSTOM, RAINBOW, WAVE, BREATH, avec teinte/luminosité/vitesse/sens) ; en mode CUSTOM, par potard, par slider et par étiquette de slider : STATIC, VOLUME_GRADIENT (couleur selon la position) ; logo : STATIC, RAINBOW, BREATH. Couleurs propres à chaque profil.
+**Éclairage** : modes globaux (CUSTOM, RAINBOW, WAVE, BREATH, avec teinte/luminosité/vitesse/sens) ; en mode CUSTOM, par molette, par slider et par étiquette de slider : STATIC, VOLUME_GRADIENT (couleur selon la position) ; logo : STATIC, RAINBOW, BREATH. Couleurs propres à chaque profil.
 
 **Profils** : plusieurs par appareil, profil courant mémorisé.
 
@@ -111,7 +111,7 @@ Identifiants entre parenthèses = type dans `save.json` officiel.
 - **Signature de l'extension** : Jean crée un compte Mozilla et des clés API AMO (JWT issuer/secret) le moment venu, et les ajoute en secrets GitHub (`AMO_JWT_ISSUER`, `AMO_JWT_SECRET`) ; la CI signe l'extension en mode non listé. Le plan prévoit une étape qui attend Jean ; d'ici là, l'extension se teste en module temporaire (`about:debugging`).
 - **Positions au lancement et au changement de profil** :
   - **Audio** (et autres cibles locales) : la position physique s'applique immédiatement, comme l'officiel.
-  - **Govee** : « le premier mouvement prend la main » — au lancement et au changement de profil, rien n'est envoyé aux ampoules tant que le slider/potard n'a pas bougé (variation significative, ex. ≥ 2 %). Ensuite, la position s'applique en absolu.
+  - **Govee** : « le premier mouvement prend la main » — au lancement et au changement de profil, rien n'est envoyé aux ampoules tant que le slider ou la molette n'a pas bougé (variation significative, ex. ≥ 2 %). Ensuite, la position s'applique en absolu.
 
 ## Format de config
 

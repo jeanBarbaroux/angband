@@ -3,10 +3,10 @@
 
 mod bootstrap;
 mod extension;
-mod former_name;
 mod govee_setup;
 mod keyboard;
 mod official;
+mod osd;
 mod saver;
 mod window;
 
@@ -41,6 +41,7 @@ struct Shared {
     config: Config,
     connected: Option<String>,
     positions: [Option<u8>; ANALOG_COUNT],
+    muted: [bool; ANALOG_COUNT],
     keyboard_mode: Option<String>,
 }
 
@@ -152,7 +153,6 @@ fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         first_run,
         govee_control_unused,
     } = bootstrap::bootstrap();
-    let had_autostart = former_name::remove_autostart();
 
     let (dev_tx, dev_rx) = crossbeam_channel::unbounded::<DeviceEvent>();
     let (eng_tx, eng_rx) = crossbeam_channel::unbounded::<EngineInput>();
@@ -201,12 +201,17 @@ fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     // Moteur, sur son propre thread (COM y est initialisé).
     let engine_config = config.clone();
     let engine_services = services.clone();
+    let browser = services.browser.clone();
     let handle = app.clone();
     thread::Builder::new().name("angband-engine".into()).spawn(move || {
         let lighting = move |packets| {
             let _ = writes.send(packets);
         };
-        let (backend, audio) = WinBackend::new(lighting, move |cmd| engine_services.run(cmd));
+        let (backend, audio) = WinBackend::new(
+            lighting,
+            move |cmd| engine_services.run(cmd),
+            move |site| browser.muted(site),
+        );
         if let Err(e) = audio {
             tracing::error!("audio Windows indisponible : {e}");
             handle
@@ -246,9 +251,6 @@ fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         .name("angband-outputs".into())
         .spawn(move || run_outputs(handle, out_rx))?;
 
-    if had_autostart {
-        set_autostart(app, true);
-    }
     if first_run {
         #[cfg(not(debug_assertions))]
         if let Err(e) = app.autolaunch().enable() {
@@ -290,7 +292,19 @@ fn run_outputs(app: AppHandle, rx: Receiver<EngineOutput>) {
                 state.shared.lock().unwrap().keyboard_mode = Some(name.clone());
                 window::emit(&app, "keyboardMode", name);
             }
-            EngineOutput::ProfileChanged { .. } => {}
+            EngineOutput::Muted(muted) => {
+                state.shared.lock().unwrap().muted = muted;
+                window::emit(&app, "muted", muted);
+                continue; // le menu ne montre pas ce qui est coupé
+            }
+            EngineOutput::ProfileChanged { name, .. } => {
+                // Dans la fenêtre de réglages, le changement se voit déjà.
+                let wanted = state.shared.lock().unwrap().config.settings.announce_profile;
+                if wanted && !window::is_focused(&app) {
+                    osd::show(&app, &name);
+                }
+                continue; // `ConfigChanged` suit et met le menu à jour
+            }
         }
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || {

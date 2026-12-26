@@ -42,13 +42,30 @@ impl Default for Config {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub obs: ObsSettings,
     pub voicemeeter: VoicemeeterSettings,
     pub browser: BrowserSettings,
     pub official_autostart_backup: Option<String>,
+    /// Couleur d'une commande dont le son est coupé ; `None` : elle garde la sienne.
+    pub muted_color: Option<Rgb>,
+    /// Affiche brièvement le nom du profil quand il change.
+    pub announce_profile: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            obs: ObsSettings::default(),
+            voicemeeter: VoicemeeterSettings::default(),
+            browser: BrowserSettings::default(),
+            official_autostart_backup: None,
+            muted_color: Some(Rgb(0xff, 0, 0)),
+            announce_profile: true,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -111,6 +128,10 @@ pub struct DeviceConfig {
     pub display_name: String,
     pub profiles: Vec<Profile>,
     pub current_profile: String,
+    /// Profil à reprendre quand l'application qui a imposé le profil courant n'est plus devant.
+    /// Enregistré : quitter Angband pendant un jeu ne fait pas oublier le profil d'avant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_from: Option<String>,
 }
 
 impl DeviceConfig {
@@ -120,6 +141,13 @@ impl DeviceConfig {
 
     pub fn current(&self) -> Option<&Profile> {
         self.profile(&self.current_profile)
+    }
+
+    /// Premier profil lié à cette application.
+    pub fn profile_for_app(&self, exe: &str) -> Option<&Profile> {
+        self.profiles
+            .iter()
+            .find(|p| p.apps.iter().any(|a| a.trim().eq_ignore_ascii_case(exe)))
     }
 
     /// Garantit un profil courant valide : au moins un profil, et le courant existe.
@@ -148,7 +176,15 @@ impl DeviceConfig {
 pub struct Profile {
     pub name: String,
     pub analog: [Option<AnalogAction>; ANALOG_COUNT],
+    /// Clic simple.
     pub buttons: [Option<ButtonAction>; BUTTON_COUNT],
+    #[serde(default)]
+    pub hold: [Option<ButtonAction>; BUTTON_COUNT],
+    #[serde(default)]
+    pub double: [Option<ButtonAction>; BUTTON_COUNT],
+    /// Applications qui activent ce profil quand elles passent au premier plan.
+    #[serde(default)]
+    pub apps: Vec<String>,
     pub controls: [ControlSettings; ANALOG_COUNT],
     pub lighting: Lighting,
 }
@@ -159,6 +195,9 @@ impl Profile {
             name: name.into(),
             analog: Default::default(),
             buttons: Default::default(),
+            hold: Default::default(),
+            double: Default::default(),
+            apps: Vec::new(),
             controls: Default::default(),
             lighting: Lighting::default(),
         }
