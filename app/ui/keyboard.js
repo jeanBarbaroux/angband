@@ -634,7 +634,7 @@ export function keyboardTab(app) {
           h("li", null, "Dans Oryx, télécharge ton firmware actuel et garde-le : il permet de revenir en arrière."),
           h("li", null, h("div.inline", null, "Télécharge le firmware d'Angband.", status().state !== "revB" && get)),
           h("li", null, "Dans Keymapp, choisis ", h("code", null, "angband-moonlander.bin"), ", dans tes téléchargements, puis appuie avec un trombone sur le bouton de réinitialisation du clavier."),
-          h("li", null, "Rebranche le clavier. La diode Moonlander, en haut à droite, passe au vert."),
+          h("li", null, "Ferme Keymapp, qui peut gêner Angband, puis rebranche le clavier. La diode Moonlander, en haut à droite, passe au vert."),
         ),
         h("p.hint", null, "Seule la révision A convient. Angband la reconnaît quand le clavier est branché ; attends sa réponse avant de flasher."),
       ),
@@ -772,7 +772,9 @@ export function keyboardTab(app) {
     if (p) layer = Math.min(layer, p.layers.length - 1);
     // La config a pu changer ailleurs : rien d'ouvert ne doit viser dans le vide.
     if (!valid()) open = { kind: "key", at: 16 };
-    const right = p || FREE.includes(open.kind) ? DETAILS[open.kind]() : home();
+    // Sans profil, aucune touche à choisir sur le dessin ne ramène à l'accueil : il faut un bouton.
+    const back = !p && h("div.inline", null, button("Retour", () => show("key", 16)));
+    const right = p ? DETAILS[open.kind]() : FREE.includes(open.kind) ? [back, ...DETAILS[open.kind]()] : home();
     return app.split("keyboard", [p && profilesBar(), notice(), modesBar(), p && layersBar(), p && board(), lists()], right);
   }
 

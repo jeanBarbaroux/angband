@@ -29,6 +29,9 @@ const READ_MS: i32 = 20;
 /// Une écriture en mémoire peut bloquer le clavier quelques centaines de millisecondes.
 const REPLY: Duration = Duration::from_secs(2);
 const UNLOCK_POLL: Duration = Duration::from_millis(120);
+/// Pauses entre deux identifications d'un clavier qui n'a pas l'air d'avoir le firmware d'Angband.
+const RETRY_MIN: Duration = Duration::from_secs(2);
+const RETRY_MAX: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -143,6 +146,21 @@ impl Usb {
             Err(e) => Err(WireError::Usb(e.to_string())),
         }
     }
+
+    /// Une réponse d'avant notre demande serait prise pour la nôtre.
+    fn drain(&mut self) -> WireResult<()> {
+        while self.read(0)?.is_some() {}
+        Ok(())
+    }
+
+    /// Attend sans rien demander ; la lecture échoue au débranchement.
+    fn idle(&mut self, pause: Duration) -> WireResult<()> {
+        let end = Instant::now() + pause;
+        while Instant::now() < end {
+            self.read(1000)?;
+        }
+        self.drain()
+    }
 }
 
 impl Wire for Usb {
@@ -222,27 +240,27 @@ impl Worker {
 
     /// Sert un clavier jusqu'à son débranchement.
     fn serve(&mut self, usb: &mut Usb) -> WireResult<()> {
-        // Une réponse d'avant l'ouverture serait prise pour la nôtre.
-        while usb.read(0)?.is_some() {}
+        usb.drain()?;
         let caps = match proto::identify(usb)? {
             Firmware::Angband(caps) => caps,
             other => {
-                let state = if other == Firmware::Vial {
-                    State::Vial
-                } else {
-                    State::Stock
+                let show = |state| {
+                    tracing::info!("clavier sans firmware Angband ({state:?})");
+                    self.update(|s| {
+                        *s = Status {
+                            state,
+                            ..Status::default()
+                        }
+                    });
                 };
-                tracing::info!("clavier sans firmware Angband ({state:?})");
-                self.update(|s| {
-                    *s = Status {
-                        state,
-                        ..Status::default()
-                    }
-                });
-                // On ne lui demande rien d'autre ; la lecture échoue au débranchement.
-                loop {
-                    usb.read(1000)?;
-                }
+                show(state_of(other));
+                wait_for_angband(
+                    |pause| {
+                        usb.idle(pause)?;
+                        proto::identify(usb)
+                    },
+                    show,
+                )?
             }
         };
         self.update(|s| s.state = State::Busy);
@@ -339,6 +357,39 @@ impl Worker {
     }
 }
 
+fn state_of(other: Firmware) -> State {
+    match other {
+        Firmware::Vial => State::Vial,
+        _ => State::Stock,
+    }
+}
+
+/// Un autre logiciel (Keymapp) qui parle au clavier en même temps peut fausser l'identification : on
+/// recommence, de moins en moins souvent, jusqu'à la bonne réponse ou au débranchement.
+/// `attempt` attend la durée donnée puis identifie ; `show` reçoit chaque changement d'état.
+fn wait_for_angband(
+    mut attempt: impl FnMut(Duration) -> WireResult<Firmware>,
+    mut show: impl FnMut(State),
+) -> WireResult<Caps> {
+    let mut pause = RETRY_MIN;
+    let mut shown = None;
+    loop {
+        match attempt(pause) {
+            Ok(Firmware::Angband(caps)) => return Ok(caps),
+            Ok(other) => {
+                let state = state_of(other);
+                if shown.replace(state) != Some(state) {
+                    show(state);
+                }
+            }
+            // Muet, mais toujours branché.
+            Err(WireError::Timeout) => {}
+            Err(e) => return Err(e),
+        }
+        pause = (pause * 2).min(RETRY_MAX);
+    }
+}
+
 /// Un refus n'est pas une panne : il est journalisé et le clavier reste connecté.
 fn refused(r: WireResult<()>) -> WireResult<()> {
     match r {
@@ -377,5 +428,54 @@ fn find(api: &mut HidApi) -> Found {
             Found::Nothing
         }
         None => Found::Nothing,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CAPS: Caps = Caps {
+        layers: 16,
+        macros: 32,
+        macro_bytes: 4096,
+        entries: [32; 4],
+        leds: 72,
+    };
+
+    /// Donne à chaque essai la réponse suivante et note les pauses.
+    fn retry(answers: Vec<WireResult<Firmware>>) -> (WireResult<Caps>, Vec<u64>, Vec<State>) {
+        let (mut waits, mut states) = (Vec::new(), Vec::new());
+        let mut answers = answers.into_iter();
+        let found = wait_for_angband(
+            |pause| {
+                waits.push(pause.as_secs());
+                answers.next().expect("un essai de trop")
+            },
+            |s| states.push(s),
+        );
+        (found, waits, states)
+    }
+
+    #[test]
+    fn a_misread_keyboard_is_identified_again() {
+        let (found, waits, states) = retry(vec![
+            Ok(Firmware::Other),
+            Err(WireError::Timeout),
+            Ok(Firmware::Vial),
+            Ok(Firmware::Angband(CAPS)),
+        ]);
+        assert_eq!(found.unwrap(), CAPS);
+        assert_eq!(waits, [2, 4, 8, 16]);
+        assert_eq!(states, [State::Stock, State::Vial]);
+    }
+
+    #[test]
+    fn retries_slow_down_and_stop_when_unplugged() {
+        let mut answers: Vec<_> = (0..7).map(|_| Ok(Firmware::Other)).collect();
+        answers.push(Err(WireError::Usb("débranché".into())));
+        let (found, waits, _) = retry(answers);
+        assert!(matches!(found, Err(WireError::Usb(_))));
+        assert_eq!(waits, [2, 4, 8, 16, 32, 60, 60, 60]);
     }
 }
