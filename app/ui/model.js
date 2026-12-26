@@ -23,6 +23,13 @@ export function uniqueName(base, taken) {
 
 export const controlName = (i) => (i < KNOBS ? `Potard ${i + 1}` : `Slider ${i - KNOBS + 1}`);
 
+/** Mot sous un champ OBS quand il n'y a pas de liste. `status` : réponse de `obs_lists`, `null` avant la première. */
+export function obsHint(enabled, status) {
+  if (!enabled) return "Active OBS dans Réglages pour choisir dans la liste.";
+  if (status === null || status === "connected") return "";
+  return "OBS n'est pas connecté : tu peux écrire le nom à la main.";
+}
+
 // --- Profils -----------------------------------------------------------------
 
 export function emptyProfile(name) {

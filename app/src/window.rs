@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::thread;
 
+use angband_core::backend::BackendError;
 use angband_core::config::{Config, ANALOG_COUNT};
 use angband_core::engine::EngineInput;
 use angband_core::govee::{GoveeAct, Look};
@@ -11,6 +12,7 @@ use angband_core::govee_import::{convert_actions, govee_control_dir};
 use angband_core::legacy::{import_legacy, legacy_save_path};
 use angband_keyboard::Status as KeyboardStatus;
 use angband_net::browser::BrowserStatus;
+use angband_net::obs::ObsLists;
 use angband_win::audio::{self, Flow};
 use angband_win::layout;
 use serde::Serialize;
@@ -54,6 +56,7 @@ pub fn handler() -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         get_state,
         list_audio,
+        obs_lists,
         set_config,
         switch_profile,
         autostart,
@@ -133,6 +136,24 @@ fn list_audio() -> UiAudio {
             })
             .collect(),
     }
+}
+
+#[derive(Serialize)]
+struct UiObs {
+    /// `disabled`, `waiting` ou `connected`.
+    status: &'static str,
+    #[serde(flatten)]
+    lists: ObsLists,
+}
+
+#[tauri::command(async)]
+fn obs_lists(state: State<AppState>) -> UiObs {
+    let (status, lists) = match state.services.obs.lists() {
+        Ok(lists) => ("connected", lists),
+        Err(BackendError::Disabled(_)) => ("disabled", ObsLists::default()),
+        Err(_) => ("waiting", ObsLists::default()),
+    };
+    UiObs { status, lists }
 }
 
 fn send(state: &State<AppState>, input: EngineInput) {

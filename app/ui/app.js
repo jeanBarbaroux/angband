@@ -10,6 +10,7 @@ const MUTE = [["toggle", "Couper ou rétablir"], ["mute", "Couper"], ["unmute", 
 
 let state = null;
 let audio = { apps: [], devices: [] };
+let obs = { status: null, scenes: [], sources: [] };
 let tab = "controls";
 /** Commande choisie sur le schéma : 0–8, ou "logo". */
 let selected = 5;
@@ -72,7 +73,10 @@ function header() {
       ...Object.entries(TABS).map(([id, label]) => {
         const b = button(label, () => {
           tab = id;
-          if (id === "controls") loadAudio();
+          if (id === "controls") {
+            loadAudio();
+            loadObs();
+          }
           draw();
         });
         if (id === tab) b.setAttribute("aria-current", "page");
@@ -231,6 +235,27 @@ function suggest(value, options, onpick, props = {}) {
   return h("span.suggest", null, input, h("datalist", { id }, ...options.map((o) => h("option", { value: o }))));
 }
 
+/** Nom d'une scène ou d'une source d'OBS. `list` : "scenes" ou "sources". */
+function obsField(label, list, value, onpick) {
+  const input = suggest(value, obs[list], onpick, { onfocus: loadObs });
+  input.querySelector("datalist").dataset.obs = list;
+  const hint = m.obsHint(cfg().settings.obs.enabled, obs.status);
+  return [field(label, input), h("p.hint.under.obs-hint", { hidden: !hint }, hint)];
+}
+
+/** Met à jour suggestions et mots sur place : le champ en cours de saisie n'est pas redessiné. */
+async function loadObs() {
+  obs = await invoke("obs_lists").catch(() => obs);
+  for (const el of document.querySelectorAll("datalist[data-obs]")) {
+    el.replaceChildren(...obs[el.dataset.obs].map((o) => h("option", { value: o })));
+  }
+  const hint = m.obsHint(cfg().settings.obs.enabled, obs.status);
+  for (const el of document.querySelectorAll(".obs-hint")) {
+    el.textContent = hint;
+    el.hidden = !hint;
+  }
+}
+
 const deviceOptions = (withDefault) => [
   ...(withDefault ? [[null, "Sortie par défaut de Windows"]] : []),
   ...audio.devices.map((d) => [d.id, `${d.name}${d.input ? " (entrée)" : ""}`]),
@@ -314,7 +339,7 @@ const FIELDS = {
     field("Ampoule ou groupe", lightPicker(a.target, set("target"))),
     h("p.hint.under", null, "Tout en bas éteint. Rien n'est envoyé tant que la commande n'a pas bougé."),
   ],
-  obsSourceVolume: (a, set) => [field("Source audio", text(a.source, set("source")))],
+  obsSourceVolume: (a, set) => obsField("Source audio", "sources", a.source, set("source")),
   media: (a, set) => [
     field("Touche", select(a.key, [["playPause", "Lecture ou pause"], ["prev", "Précédent"], ["next", "Suivant"], ["stop", "Stop"], ["mute", "Muet"]], set("key"))),
   ],
@@ -357,7 +382,7 @@ const FIELDS = {
     a.target.kind === "named" &&
       field("Nom", suggest(a.target.name, audio.apps, (name) => set("target")({ kind: "named", name }), { placeholder: "jeu.exe" })),
   ],
-  obsSetScene: (a, set) => [field("Scène", text(a.scene, set("scene")))],
+  obsSetScene: (a, set) => obsField("Scène", "scenes", a.scene, set("scene")),
   keyboardMode: (a, set) => [
     field("Mode", select(a.name, cfg().keyboard.modes.map((k) => [k.name, k.name]), set("name"))),
     checkRow("Un second appui revient au premier mode", Boolean(a.toggle), set("toggle")),
@@ -366,7 +391,7 @@ const FIELDS = {
   keyboardLayer: (a, set) => [field("Couche", select(a.layer, keyboard.layerOptions(), set("layer")))],
   keyboardProfile: (a, set) => [field("Profil", select(a.name, cfg().keyboard.profiles.map((p) => [p.name, p.name]), set("name")))],
   obsMuteSource: (a, set) => [
-    field("Source audio", text(a.source, set("source"))),
+    ...obsField("Source audio", "sources", a.source, set("source")),
     field("Effet", select(a.mode, MUTE, set("mode"))),
   ],
   govee: (a, set, get) => {
@@ -991,6 +1016,7 @@ async function start() {
   early.forEach((f) => f());
   draw();
   loadAudio();
+  loadObs();
   keyboard.load();
 }
 

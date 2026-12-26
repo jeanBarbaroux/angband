@@ -112,3 +112,13 @@ test("couleurs de la façade et des ampoules", () => {
   assert.equal(m.lookColor({ on: false }), null);
   assert.equal(m.lookColor({ kelvin: 9000 }), "#cde0ff");
 });
+
+test("le mot sous un champ OBS dit pourquoi la liste manque", () => {
+  assert.match(m.obsHint(false, "disabled"), /^Active OBS/);
+  assert.match(m.obsHint(false, "connected"), /^Active OBS/);
+  assert.match(m.obsHint(true, "waiting"), /pas connecté/);
+  // OBS vient d'être activé : le service ne l'a pas encore vu.
+  assert.match(m.obsHint(true, "disabled"), /pas connecté/);
+  assert.equal(m.obsHint(true, "connected"), "");
+  assert.equal(m.obsHint(true, null), "");
+});
