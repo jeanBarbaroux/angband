@@ -202,7 +202,166 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use angband_core::govee::{GoveeAct, Look};
+    use angband_core::config::Rgb;
+    use angband_core::govee::{GoveeAct, GoveeConfig, GoveeOp, Look, ALL_LIGHTS};
+    use serde_json::{json, Value};
+    use std::sync::{Arc, Mutex};
+
+    const WAIT: Duration = Duration::from_secs(5);
+
+    /// Ampoule simulée sur la boucle locale : elle garde son état et répond à `devStatus`.
+    struct Bulb {
+        state: Arc<Mutex<Look>>,
+        port: u16,
+    }
+
+    impl Bulb {
+        fn start(state: Look) -> Self {
+            let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+            let port = socket.local_addr().unwrap().port();
+            let state = Arc::new(Mutex::new(state));
+            let shared = state.clone();
+            thread::spawn(move || {
+                let mut buf = [0u8; 512];
+                loop {
+                    // Windows signale ici un client déjà parti.
+                    let Ok((n, from)) = socket.recv_from(&mut buf) else {
+                        continue;
+                    };
+                    let v: Value = serde_json::from_slice(&buf[..n]).unwrap();
+                    let data = &v["msg"]["data"];
+                    let mut look = shared.lock().unwrap();
+                    match v["msg"]["cmd"].as_str().unwrap() {
+                        "turn" => look.on = Some(data["value"] == 1),
+                        "brightness" => look.brightness = Some(data["value"].as_u64().unwrap() as u8),
+                        "colorwc" => {
+                            assert_eq!(data["colorTemInKelvin"], 0);
+                            let c = |k: &str| data["color"][k].as_u64().unwrap() as u8;
+                            look.color = Some(Rgb(c("r"), c("g"), c("b")));
+                        }
+                        "devStatus" => {
+                            let Rgb(r, g, b) = look.color.unwrap();
+                            let status = json!({"msg": {"cmd": "devStatus", "data": {
+                                "onOff": u8::from(look.on.unwrap()),
+                                "brightness": look.brightness,
+                                "color": {"r": r, "g": g, "b": b},
+                                "colorTemInKelvin": 0,
+                            }}});
+                            // La recherche part en multicast et n'atteint pas la boucle locale. La
+                            // réponse d'annonce est donc envoyée ici, juste après l'état : la voir
+                            // arriver prouve que le service a déjà traité cet état.
+                            let hello = json!({"msg": {"cmd": "scan", "data": {
+                                "ip": "127.0.0.1", "device": "AA:BB", "sku": "H6008",
+                            }}});
+                            for m in [status, hello] {
+                                let _ = socket.send_to(m.to_string().as_bytes(), from);
+                            }
+                        }
+                        other => panic!("commande inattendue : {other}"),
+                    }
+                }
+            });
+            Self { state, port }
+        }
+
+        fn wait_for(&self, expected: &Look) {
+            let limit = Instant::now() + WAIT;
+            while *self.state.lock().unwrap() != *expected {
+                assert!(
+                    Instant::now() < limit,
+                    "{:?} au lieu de {expected:?}",
+                    self.state.lock().unwrap()
+                );
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+
+    /// Service relié à l'ampoule, dont il connaît déjà l'état, et ce qu'elle a annoncé.
+    fn linked(bulb: &Bulb) -> (Govee, GoveeConfig, SeenLight) {
+        let ports = Ports {
+            scan: 9,
+            listen: 0,
+            command: bulb.port,
+        };
+        let config = GoveeConfig {
+            lights: vec![GoveeLight {
+                id: "AA:BB".into(),
+                name: "Salon".into(),
+                ip: Some("127.0.0.1".into()),
+                sku: String::new(),
+            }],
+            ..GoveeConfig::default()
+        };
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let govee = Govee::start_on(ports, config.lights.clone(), move |l| {
+            let _ = tx.send(l);
+        });
+        let seen = rx.recv_timeout(WAIT).expect("aucune réponse de l'ampoule");
+        (govee, config, seen)
+    }
+
+    /// Même chemin qu'un bouton : l'action de la config devient des commandes.
+    fn press(govee: &Govee, config: &mut GoveeConfig, op: GoveeOp) {
+        for cmd in config.plan(ALL_LIGHTS, &op).unwrap() {
+            govee.send(cmd);
+        }
+    }
+
+    fn look(on: bool, brightness: u8, color: Rgb) -> Look {
+        Look {
+            on: Some(on),
+            brightness: Some(brightness),
+            color: Some(color),
+            kelvin: None,
+        }
+    }
+
+    const WHITE: Rgb = Rgb(255, 255, 255);
+
+    #[test]
+    fn buttons_turn_a_bulb_on_and_off_and_color_it() {
+        let bulb = Bulb::start(look(false, 70, WHITE));
+        let (govee, mut config, _) = linked(&bulb);
+        press(&govee, &mut config, GoveeOp::On);
+        bulb.wait_for(&look(true, 70, WHITE));
+        let orange = Rgb(255, 128, 0);
+        press(&govee, &mut config, GoveeOp::Color { color: orange });
+        bulb.wait_for(&look(true, 70, orange));
+        press(&govee, &mut config, GoveeOp::Off);
+        bulb.wait_for(&look(false, 70, orange));
+    }
+
+    #[test]
+    fn brightness_step_starts_from_the_reported_brightness() {
+        let bulb = Bulb::start(look(true, 30, WHITE));
+        let (govee, mut config, _) = linked(&bulb);
+        press(&govee, &mut config, GoveeOp::Brightness { delta: 15 });
+        bulb.wait_for(&look(true, 45, WHITE));
+    }
+
+    /// Sans état reçu, l'ampoule serait supposée allumée et resterait éteinte.
+    #[test]
+    fn toggle_turns_on_a_bulb_that_reported_being_off() {
+        let bulb = Bulb::start(look(false, 70, WHITE));
+        let (govee, mut config, _) = linked(&bulb);
+        press(&govee, &mut config, GoveeOp::Toggle);
+        bulb.wait_for(&look(true, 70, WHITE));
+    }
+
+    #[test]
+    fn discovery_reply_gives_identifier_address_and_model() {
+        let bulb = Bulb::start(look(true, 70, WHITE));
+        let (_govee, _, seen) = linked(&bulb);
+        assert_eq!(
+            seen,
+            SeenLight {
+                id: "AA:BB".into(),
+                ip: "127.0.0.1".into(),
+                sku: "H6008".into(),
+            }
+        );
+    }
 
     /// Une fausse ampoule sur la boucle locale reçoit la dernière valeur du slider, deux fois.
     #[test]
