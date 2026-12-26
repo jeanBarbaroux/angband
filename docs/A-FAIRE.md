@@ -1,6 +1,6 @@
 # Angband — ce qu'il reste à faire
 
-*Mis à jour le 23 décembre 2026.*
+*Mis à jour le 26 décembre 2026.*
 
 Conception complète : [`docs/superpowers/specs/2026-12-22-angband-design.md`](superpowers/specs/2026-12-22-angband-design.md).
 
@@ -39,17 +39,18 @@ Les six parties sont écrites. **Seule la partie 1 (le cœur) a été essayée s
 ### Le reste
 
 - [ ] **Import de GoveeControl.** Le format exact de `devices.json`, `config.json` et `state.json` n'était pas connu : l'import accepte plusieurs écritures. Lire `%APPDATA%\Angband\logs\` après le premier lancement. Une action non comprise reste sur l'ancien script, qui continue de marcher. La config d'avant est dans `config.avant-govee.json`.
+- [ ] Ampoules H6008 : la compatibilité avec le contrôle local n'est pas confirmée, les sources publiques se contredisent. Dans l'appli Govee Home, réglages de l'ampoule, chercher « Contrôle LAN » (« LAN Control ») et l'activer, puis « Chercher » dans l'onglet Ampoules. Sans cette option, l'ampoule n'est probablement pas pilotable en local.
 - [ ] Ampoules : slider (0 = éteint), scène +/−, scène orange, bouton « Identifier ». Rien ne doit partir au changement de profil tant que le slider n'a pas bougé.
 - [ ] Si les ampoules obéissent mais que la recherche ne trouve rien : pare-feu Windows (port UDP 4002).
 - [ ] Accepter ou non le retrait de `Govee variateurs.lnk` du démarrage : il est déplacé dans `%APPDATA%\Angband`, pas supprimé.
 - [ ] Extension Firefox : l'installer depuis l'onglet Navigateur, puis essayer un slider sur `youtube.com`.
+- [ ] OBS, s'il sert : l'activer dans Réglages, choisir « Scène OBS » sur un bouton. Les scènes proposées suivent l'ordre d'OBS, et les sources proposées ont toutes du son (avant obs-websocket 5.6, toutes les sources apparaissent).
 - [ ] Bouton maintenu pendant le branchement de la PCPanel : il ne doit rien déclencher.
 - [ ] Changer de profil puis quitter aussitôt : le profil doit être retenu.
 
 ## Reste à faire
 
 - [ ] Signature Mozilla (facultative avec Firefox Developer Edition) : créer le compte, ajouter les secrets `AMO_JWT_ISSUER` et `AMO_JWT_SECRET`, puis lancer le workflow « Signer l'extension ».
-- [ ] OBS : proposer la liste des sources et des scènes au lieu d'un champ libre.
 
 ## Choix à connaître
 
