@@ -589,7 +589,7 @@ mod tests {
     }
 
     #[test]
-    fn sound_moves_the_light_in_small_steps_without_flooding() {
+    fn sound_moves_the_light_gradually_without_flooding() {
         let t = Instant::now();
         let mut f = fleet(t);
         f.command(&sound(SoundSource::Pc), t);
@@ -601,9 +601,9 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert!(levels[0] <= 27, "{levels:?}");
-        assert_eq!(*levels.last().unwrap(), 70);
-        assert!(levels.windows(2).all(|w| w[0].abs_diff(w[1]) <= 9), "{levels:?}");
+        assert!(levels[0] < 60 && levels.len() >= 5, "{levels:?}");
+        assert_eq!(*levels.last().unwrap(), 90);
+        assert!(levels.windows(2).all(|w| w[0].abs_diff(w[1]) <= 30), "{levels:?}");
         assert!(sent.len() < 150, "{} messages en 10 s", sent.len());
     }
 

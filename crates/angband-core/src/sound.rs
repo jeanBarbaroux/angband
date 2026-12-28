@@ -13,8 +13,10 @@ const PC_SILENCE: f32 = -60.0;
 const PC_TAKES: f32 = 1.0;
 /// Silence du PC, en secondes, après lequel le micro prend le relais.
 const PC_KEEPS: f32 = 5.0;
-/// Écart, en décibels, entre la lumière la plus basse et la plus haute.
-const RANGE: f32 = 24.0;
+/// Écart, en décibels, entre la lumière la plus basse et la plus haute : il se resserre sur ce qui
+/// joue, pour qu'une musique au volume régulier fasse bouger la lumière elle aussi.
+const RANGE_MAX: f32 = 24.0;
+const RANGE_MIN: f32 = 6.0;
 /// Un son plus faible que ce niveau n'amène jamais la lumière à son maximum.
 const LOUDEST_MIN: f32 = -35.0;
 /// Le bruit de fond d'une pièce ne dépasse pas ce niveau ; au-delà, c'est un son à suivre.
@@ -52,9 +54,9 @@ impl Default for SoundLook {
             source: SoundSource::Auto,
             calm: Rgb(255, 122, 40),
             loud: Rgb(214, 72, 150),
-            min: 25,
-            max: 70,
-            speed: 30,
+            min: 15,
+            max: 90,
+            speed: 50,
         }
     }
 }
@@ -78,9 +80,12 @@ fn toward(dt: f32, tau: f32) -> f32 {
     1.0 - (-dt / tau).exp()
 }
 
-/// Ramène un niveau entre 0 et 1, quel que soit le réglage du volume.
+/// Situe un niveau, de 0 à 1, entre le plus faible et le plus fort de ce qui vient de jouer.
 #[derive(Clone, Copy, Debug)]
 struct Gauge {
+    /// Niveau à peine lissé.
+    db: f32,
+    softest: f32,
     loudest: f32,
     /// Bruit de fond ; suivi seulement pour le micro.
     background: Option<f32>,
@@ -90,6 +95,8 @@ struct Gauge {
 impl Gauge {
     fn new(background: Option<f32>) -> Self {
         Self {
+            db: PC_SILENCE,
+            softest: -20.0 - RANGE_MAX,
             loudest: -20.0,
             background,
             value: 0.0,
@@ -97,22 +104,32 @@ impl Gauge {
     }
 
     fn hear(&mut self, db: f32, dt: f32) {
-        // Le maximum monte en deux secondes et s'oublie en quelques minutes.
-        self.loudest = if db > self.loudest {
-            self.loudest + (db - self.loudest) * toward(dt, 2.0)
+        let db = db.max(PC_SILENCE);
+        self.db += (db - self.db) * toward(dt, 0.05);
+        // Chaque borne suit vite un niveau qui la dépasse, puis revient lentement vers l'autre.
+        self.loudest = if self.db > self.loudest {
+            self.loudest + (self.db - self.loudest) * toward(dt, 0.3)
         } else {
-            (self.loudest - 0.2 * dt).max(LOUDEST_MIN)
+            (self.loudest - dt).max(LOUDEST_MIN)
         };
-        let mut low = self.loudest - RANGE;
+        self.softest = if self.db < self.softest {
+            self.softest + (self.db - self.softest) * toward(dt, 0.3)
+        } else {
+            self.softest + 3.0 * dt
+        }
+        .max(self.loudest - RANGE_MAX)
+        .min(self.loudest - RANGE_MIN);
+        let mut low = self.softest;
         if let Some(b) = &mut self.background {
             *b = if db < *b {
                 *b + (db - *b) * toward(dt, 0.5)
             } else {
                 (*b + 0.3 * dt).min(ROOM_MAX)
             };
-            low = low.max(*b + 6.0);
+            low = low.max(*b + 6.0).min(self.loudest - RANGE_MIN);
         }
-        self.value = ((db - low) / (self.loudest - low).max(10.0)).clamp(0.0, 1.0);
+        // Au carré : les crêtes ressortent, le reste laisse la lumière redescendre.
+        self.value = ((self.db - low) / (self.loudest - low)).clamp(0.0, 1.0).powi(2);
     }
 }
 
@@ -178,6 +195,9 @@ impl Hearing {
     }
 }
 
+/// Second lissage, bref : il arrondit les départs sans cacher le rythme.
+const ROUND: f32 = 0.1;
+
 /// Deux lissages à la suite : la lumière part et arrive en douceur.
 #[derive(Clone, Copy, Debug, Default)]
 struct Ease(f32, f32);
@@ -186,7 +206,7 @@ impl Ease {
     fn step(&mut self, target: f32, rise: f32, fall: f32, dt: f32) -> f32 {
         let tau = if target > self.0 { rise } else { fall };
         self.0 += (target - self.0) * toward(dt, tau);
-        self.1 += (self.0 - self.1) * toward(dt, tau);
+        self.1 += (self.0 - self.1) * toward(dt, ROUND);
         self.1
     }
 }
@@ -221,12 +241,12 @@ impl Follower {
         let dt = dt.as_secs_f32().min(MAX_STEP);
         let target = hearing.value(self.look.source);
         let speed = f32::from(self.look.speed.min(100)) / 100.0;
-        // De 2 s à 0,25 s pour monter, de 5 s à 0,8 s pour descendre.
-        let rise = 2.0 * 0.125f32.powf(speed);
-        let fall = 5.0 * 0.16f32.powf(speed);
+        // De 0,5 s à 0,05 s pour monter, de 1,6 s à 0,16 s pour descendre.
+        let rise = 0.5 * 0.1f32.powf(speed);
+        let fall = 1.6 * 0.1f32.powf(speed);
         let light = self.light.step(target, rise, fall, dt);
         // La couleur dérive plus lentement que la luminosité.
-        let tint = self.tint.step(target, rise * 3.0, fall * 3.0, dt);
+        let tint = self.tint.step(target, rise * 2.0, fall * 2.0, dt);
         self.at(light, tint)
     }
 
@@ -274,7 +294,7 @@ mod tests {
 
     /// Fait entendre `levels` pendant `secs` et rend les luminosités successives.
     fn play(h: &mut Hearing, f: &mut Follower, secs: f32, levels: Levels) -> Vec<u8> {
-        (0..(secs / DT.as_secs_f32()) as usize)
+        (0..(secs / DT.as_secs_f32()).round() as usize)
             .map(|_| {
                 h.hear(levels, DT);
                 f.step(h, DT).brightness.unwrap()
@@ -290,35 +310,59 @@ mod tests {
         (Hearing::default(), Follower::new(look))
     }
 
-    #[test]
-    fn a_sudden_loud_sound_rises_without_a_jump() {
-        let (mut h, mut f) = pair(SoundSource::Pc);
-        let got = play(&mut h, &mut f, 8.0, pc(-6.0));
-        assert!(got.windows(2).all(|w| w[1] >= w[0] && w[1] - w[0] <= 3), "{got:?}");
-        assert!(got[4] <= 30, "départ trop vif : {got:?}");
-        assert_eq!(*got.last().unwrap(), 70);
+    /// Écart moyen entre la lumière la plus basse et la plus haute, par tranche de trois secondes.
+    fn swing(got: &[u8]) -> f32 {
+        let parts: Vec<f32> = got
+            .chunks(60)
+            .filter(|c| c.len() == 60)
+            .map(|c| f32::from(c.iter().max().unwrap() - c.iter().min().unwrap()))
+            .collect();
+        parts.iter().sum::<f32>() / parts.len() as f32
     }
 
     #[test]
-    fn a_short_ding_barely_shows() {
+    fn a_sudden_loud_sound_rises_fast_but_without_a_jump() {
         let (mut h, mut f) = pair(SoundSource::Pc);
-        play(&mut h, &mut f, 0.2, pc(-6.0));
-        let after = play(&mut h, &mut f, 3.0, pc(-100.0));
-        assert!(after.iter().all(|b| *b < 35), "{after:?}");
+        play(&mut h, &mut f, 5.0, pc(-100.0));
+        let got = play(&mut h, &mut f, 3.0, pc(-6.0));
+        assert!(got.windows(2).all(|w| w[1] >= w[0] && w[1] - w[0] <= 15), "{got:?}");
+        assert!(got[19] >= 70, "trop lent : {got:?}");
     }
 
     #[test]
-    fn a_fast_beat_does_not_strobe() {
+    fn a_steady_beat_is_visible_without_strobing() {
         let (mut h, mut f) = pair(SoundSource::Pc);
         let mut got = Vec::new();
         // 120 battements par minute : 100 ms de son fort, 400 ms de creux.
         for _ in 0..40 {
             got.extend(play(&mut h, &mut f, 0.1, pc(-3.0)));
-            got.extend(play(&mut h, &mut f, 0.4, pc(-25.0)));
+            got.extend(play(&mut h, &mut f, 0.4, pc(-13.0)));
         }
-        let settled = &got[got.len() / 2..];
-        let (low, high) = (settled.iter().min().unwrap(), settled.iter().max().unwrap());
-        assert!(high - low <= 6, "de {low} à {high}");
+        let s = swing(&got[got.len() / 2..]);
+        assert!((12.0..=50.0).contains(&s), "écart de {s}");
+    }
+
+    /// Dix secondes mesurées sur le PC de Jean, pendant lesquelles la première version restait figée.
+    #[test]
+    fn real_sound_moves_the_light() {
+        const REAL: [i8; 200] = [
+            -19, -19, -21, -21, -21, -24, -20, -20, -21, -31, -28, -23, -22, -22, -24, -23, -23, -26, -29, -20, -20,
+            -20, -20, -20, -25, -20, -20, -23, -19, -19, -19, -20, -19, -19, -22, -22, -23, -43, -21, -21, -24, -29,
+            -23, -22, -22, -24, -24, -20, -20, -21, -23, -22, -22, -23, -24, -24, -21, -21, -31, -18, -18, -21, -28,
+            -28, -35, -20, -20, -22, -22, -25, -44, -21, -21, -23, -32, -23, -23, -39, -44, -23, -22, -22, -28, -25,
+            -25, -27, -43, -44, -44, -46, -47, -48, -47, -47, -51, -28, -27, -20, -20, -18, -18, -20, -20, -20, -21,
+            -34, -19, -19, -20, -22, -22, -22, -23, -22, -22, -18, -18, -21, -21, -25, -40, -19, -19, -21, -22, -22,
+            -34, -24, -24, -24, -19, -19, -19, -22, -33, -18, -18, -22, -27, -24, -24, -38, -34, -34, -18, -18, -18,
+            -36, -20, -20, -22, -19, -19, -20, -24, -27, -27, -27, -31, -28, -26, -26, -26, -24, -24, -29, -29, -37,
+            -54, -58, -56, -56, -57, -67, -80, -100, -100, -100, -100, -100, -100, -100, -100, -100, -100, -56, -23,
+            -19, -19, -37, -39, -26, -25, -24, -24, -24, -25, -21, -21, -21,
+        ];
+        let (mut h, mut f) = pair(SoundSource::Pc);
+        let got: Vec<u8> = REAL
+            .iter()
+            .flat_map(|db| play(&mut h, &mut f, 0.05, pc(f32::from(*db))))
+            .collect();
+        assert!(swing(&got[60..]) >= 25.0, "{got:?}");
     }
 
     #[test]
@@ -334,7 +378,7 @@ mod tests {
     fn room_noise_is_ignored_but_a_voice_is_followed() {
         let (mut h, mut f) = pair(SoundSource::Room);
         let quiet = play(&mut h, &mut f, 60.0, room(-52.0));
-        assert_eq!(*quiet.last().unwrap(), 25);
+        assert_eq!(*quiet.last().unwrap(), 15);
         let voice = play(&mut h, &mut f, 5.0, room(-25.0));
         assert!(*voice.last().unwrap() > 50, "{voice:?}");
     }

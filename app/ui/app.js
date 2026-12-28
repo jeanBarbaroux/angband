@@ -686,7 +686,7 @@ function soundEditor(get) {
     field("Intensité au calme", settle(range(s.min, 1, 100, limit("min", "max", Math.max)))),
     field("Intensité au plus fort", settle(range(s.max, 1, 100, limit("max", "min", Math.min)))),
     field("Réactivité", range(s.speed, 0, 100, set("speed"))),
-    h("p.hint", null, "Une réactivité basse donne des variations lentes. Angband ne lit que le niveau du micro : rien n'est enregistré."),
+    h("p.hint", null, "Une réactivité basse donne des variations lentes. Après un changement, clique de nouveau sur « Essayer ». Angband ne lit que le niveau du micro : rien n'est enregistré."),
   ];
 }
 

@@ -391,8 +391,8 @@ export const SOUND_SOURCES = [
   ["room", "Le son de la pièce (micro)"],
 ];
 
-/** Réglage de départ, volontairement doux ; mêmes valeurs que `SoundLook` côté Rust. */
-export const softSound = () => ({ source: "auto", calm: "#ff7a28", loud: "#d64896", min: 25, max: 70, speed: 30 });
+/** Réglage de départ : visible, sans clignoter ; mêmes valeurs que `SoundLook` côté Rust. */
+export const softSound = () => ({ source: "auto", calm: "#ff7a28", loud: "#d64896", min: 15, max: 90, speed: 50 });
 
 /** État montré en aperçu pour une ligne de scène. */
 export const entryLook = (entry) => (entry.sound ? { color: entry.sound.loud } : entry.look);
