@@ -47,6 +47,9 @@ Les six parties sont écrites. **Seule la partie 1 (le cœur) a été essayée s
 - [ ] **Import de GoveeControl.** Le format exact de `devices.json`, `config.json` et `state.json` n'était pas connu : l'import accepte plusieurs écritures. Lire `%APPDATA%\Angband\logs\` après le premier lancement. Une action non comprise reste sur l'ancien script, qui continue de marcher. La config d'avant est dans `config.avant-govee.json`.
 - [ ] Ampoules H6008 : la compatibilité avec le contrôle local n'est pas confirmée, les sources publiques se contredisent. Dans l'appli Govee Home, réglages de l'ampoule, chercher « Contrôle LAN » (« LAN Control ») et l'activer, puis « Chercher » dans l'onglet Ampoules. Sans cette option, l'ampoule n'est probablement pas pilotable en local.
 - [ ] Ampoules : slider (0 = éteint), scène +/−, scène orange, bouton « Identifier ». Rien ne doit partir au changement de profil tant que le slider n'a pas bougé.
+- [ ] Scène sonore : Ampoules, Scènes, « Sonore », puis « Essayer » avec de la musique. La lumière doit onduler sans clignoter ; sinon, régler « Réactivité » et les intensités. Ces valeurs ont été choisies par calcul, jamais devant de vraies ampoules.
+- [ ] Même scène, PC muet pendant cinq secondes : le témoin du micro apparaît dans Windows et la lumière suit la pièce. Remettre de la musique : le témoin disparaît en une à deux secondes.
+- [ ] Si le micro par défaut est celui d'un casque Bluetooth, son ouverture peut faire passer le casque en qualité « appel » : choisir alors « Le son du PC ».
 - [ ] Si les ampoules obéissent mais que la recherche ne trouve rien : pare-feu Windows (port UDP 4002).
 - [ ] Accepter ou non le retrait de `Govee variateurs.lnk` du démarrage : il est déplacé dans `%APPDATA%\Angband`, pas supprimé.
 - [ ] Extension Firefox : l'installer depuis l'onglet Navigateur, puis essayer un slider sur `youtube.com`.
@@ -60,6 +63,8 @@ Les six parties sont écrites. **Seule la partie 1 (le cœur) a été essayée s
 
 ## Choix à connaître
 
+- Son : Angband lit le niveau calculé par Windows, jamais le son. Le micro n'est ouvert que si une ampoule allumée en a besoin.
+- Une ampoule qui suit le son s'arrête dès qu'un autre réglage la touche (scène, preset, couleur, luminosité). Éteinte puis rallumée, elle le retrouve.
 - OBS passe par `tungstenite` et non `obws` : la même bibliothèque sert déjà à l'extension, et cela évite un moteur asynchrone.
 - L'état « coupé » des sources OBS et de Voicemeeter n'est pas lu : leurs commandes gardent leur couleur.
 - Sans ampoule connue, Angband n'ouvre aucun port et n'envoie rien : il faut cliquer sur « Chercher ».

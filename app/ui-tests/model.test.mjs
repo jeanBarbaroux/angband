@@ -160,3 +160,10 @@ test("profil d'avant l'appli : suivi au renommage, repris à la suppression, oub
   m.chooseProfile(d, "Maison");
   assert.equal(d.autoFrom, undefined);
 });
+
+test("une ligne qui suit le son montre sa couleur la plus vive", () => {
+  const sound = m.softSound();
+  assert.equal(m.lookColor(m.entryLook({ look: { on: false }, sound })), sound.loud);
+  assert.equal(m.lookColor(m.entryLook({ look: { color: "#010203" } })), "#010203");
+  assert.ok(m.SOUND_SOURCES.some(([k]) => k === sound.source));
+});

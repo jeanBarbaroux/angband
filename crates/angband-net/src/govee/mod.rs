@@ -9,6 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use angband_core::govee::{GoveeCommand, GoveeLight, SeenLight};
+use angband_core::sound::{Levels, Listen};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use socket2::{Domain, Protocol, SockRef, Socket, Type};
 
@@ -37,6 +38,7 @@ enum Event {
     Command(GoveeCommand),
     Scan,
     Identify,
+    Heard(Levels),
     Packet(Ipv4Addr, Vec<u8>),
 }
 
@@ -47,17 +49,27 @@ pub struct Govee {
 }
 
 impl Govee {
-    /// `seen` est appelé pour chaque ampoule qui répond à un scan.
-    pub fn start(lights: Vec<GoveeLight>, seen: impl FnMut(SeenLight) + Send + 'static) -> Self {
-        Self::start_on(PORTS, lights, seen)
+    /// `seen` est appelé pour chaque ampoule qui répond à un scan, `listen` quand le son à écouter change :
+    /// les niveaux mesurés reviennent alors par `hear`.
+    pub fn start(
+        lights: Vec<GoveeLight>,
+        seen: impl FnMut(SeenLight) + Send + 'static,
+        listen: impl FnMut(Listen) + Send + 'static,
+    ) -> Self {
+        Self::start_on(PORTS, lights, seen, listen)
     }
 
-    fn start_on(ports: Ports, lights: Vec<GoveeLight>, seen: impl FnMut(SeenLight) + Send + 'static) -> Self {
+    fn start_on(
+        ports: Ports,
+        lights: Vec<GoveeLight>,
+        seen: impl FnMut(SeenLight) + Send + 'static,
+        listen: impl FnMut(Listen) + Send + 'static,
+    ) -> Self {
         let (tx, rx) = crossbeam_channel::unbounded();
         let packets = tx.clone();
         thread::Builder::new()
             .name("angband-govee".into())
-            .spawn(move || run(ports, lights, rx, packets, seen))
+            .spawn(move || run(ports, lights, rx, packets, seen, listen))
             .expect("thread Govee");
         Self { tx }
     }
@@ -70,6 +82,9 @@ impl Govee {
     }
     pub fn scan(&self) {
         let _ = self.tx.send(Event::Scan);
+    }
+    pub fn hear(&self, levels: Levels) {
+        let _ = self.tx.send(Event::Heard(levels));
     }
     /// Chaque ampoule prend une couleur différente quelques secondes, puis retrouve son état.
     pub fn identify(&self) {
@@ -93,7 +108,7 @@ fn open_socket(port: u16) -> io::Result<UdpSocket> {
     })
 }
 
-fn listen(socket: UdpSocket, tx: Sender<Event>) {
+fn receive(socket: UdpSocket, tx: Sender<Event>) {
     let mut buf = [0u8; 2048];
     loop {
         match socket.recv_from(&mut buf) {
@@ -134,6 +149,7 @@ fn run(
     rx: Receiver<Event>,
     packets: Sender<Event>,
     mut seen: impl FnMut(SeenLight),
+    mut listen: impl FnMut(Listen),
 ) {
     // Sans ampoule ni recherche demandée : aucun port ouvert, rien sur le réseau.
     while lights.is_empty() {
@@ -155,19 +171,24 @@ fn run(
         Ok(s) => {
             let _ = thread::Builder::new()
                 .name("angband-govee-rx".into())
-                .spawn(move || listen(s, packets));
+                .spawn(move || receive(s, packets));
         }
         Err(e) => tracing::warn!("réponses Govee indisponibles : {e}"),
     }
     let mut fleet = Fleet::new(lights, Instant::now());
     send_scan(&socket, ports.scan);
     let mut last_scan = Instant::now();
+    let mut listening = Listen::default();
     loop {
         let now = Instant::now();
         for (ip, msg) in fleet.tick(now) {
             if let Err(e) = socket.send_to(msg.encode().as_bytes(), (ip, ports.command)) {
                 tracing::debug!("envoi Govee à {ip} : {e}");
             }
+        }
+        if fleet.listening() != listening {
+            listening = fleet.listening();
+            listen(listening);
         }
         if fleet.wants_scan() && now.duration_since(last_scan) >= RESCAN {
             last_scan = now;
@@ -184,6 +205,7 @@ fn run(
             match event {
                 Event::Lights(l) => fleet.set_lights(l, now),
                 Event::Command(c) => fleet.command(&c, now),
+                Event::Heard(levels) => fleet.hear(levels, now),
                 Event::Identify => fleet.identify(now),
                 Event::Scan => {
                     last_scan = now;
@@ -203,7 +225,8 @@ fn run(
 mod tests {
     use super::*;
     use angband_core::config::Rgb;
-    use angband_core::govee::{GoveeAct, GoveeConfig, GoveeOp, Look, ALL_LIGHTS};
+    use angband_core::govee::{GoveeAct, GoveeConfig, GoveeOp, Look, Scene, SceneEntry, ALL_LIGHTS};
+    use angband_core::sound::{SoundLook, SoundSource};
     use serde_json::{json, Value};
     use std::sync::{Arc, Mutex};
 
@@ -278,7 +301,7 @@ mod tests {
     }
 
     /// Service relié à l'ampoule, dont il connaît déjà l'état, et ce qu'elle a annoncé.
-    fn linked(bulb: &Bulb) -> (Govee, GoveeConfig, SeenLight) {
+    fn linked(bulb: &Bulb, listen: impl FnMut(Listen) + Send + 'static) -> (Govee, GoveeConfig, SeenLight) {
         let ports = Ports {
             scan: 9,
             listen: 0,
@@ -294,9 +317,14 @@ mod tests {
             ..GoveeConfig::default()
         };
         let (tx, rx) = crossbeam_channel::unbounded();
-        let govee = Govee::start_on(ports, config.lights.clone(), move |l| {
-            let _ = tx.send(l);
-        });
+        let govee = Govee::start_on(
+            ports,
+            config.lights.clone(),
+            move |l| {
+                let _ = tx.send(l);
+            },
+            listen,
+        );
         let seen = rx.recv_timeout(WAIT).expect("aucune réponse de l'ampoule");
         (govee, config, seen)
     }
@@ -322,7 +350,7 @@ mod tests {
     #[test]
     fn buttons_turn_a_bulb_on_and_off_and_color_it() {
         let bulb = Bulb::start(look(false, 70, WHITE));
-        let (govee, mut config, _) = linked(&bulb);
+        let (govee, mut config, _) = linked(&bulb, |_| {});
         press(&govee, &mut config, GoveeOp::On);
         bulb.wait_for(&look(true, 70, WHITE));
         let orange = Rgb(255, 128, 0);
@@ -335,7 +363,7 @@ mod tests {
     #[test]
     fn brightness_step_starts_from_the_reported_brightness() {
         let bulb = Bulb::start(look(true, 30, WHITE));
-        let (govee, mut config, _) = linked(&bulb);
+        let (govee, mut config, _) = linked(&bulb, |_| {});
         press(&govee, &mut config, GoveeOp::Brightness { delta: 15 });
         bulb.wait_for(&look(true, 45, WHITE));
     }
@@ -344,15 +372,56 @@ mod tests {
     #[test]
     fn toggle_turns_on_a_bulb_that_reported_being_off() {
         let bulb = Bulb::start(look(false, 70, WHITE));
-        let (govee, mut config, _) = linked(&bulb);
+        let (govee, mut config, _) = linked(&bulb, |_| {});
         press(&govee, &mut config, GoveeOp::Toggle);
         bulb.wait_for(&look(true, 70, WHITE));
     }
 
     #[test]
+    fn sound_scene_asks_to_listen_and_follows_the_levels() {
+        let bulb = Bulb::start(look(true, 70, WHITE));
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let (govee, mut config, _) = linked(&bulb, move |l| {
+            let _ = tx.send(l);
+        });
+        let sound = SoundLook {
+            source: SoundSource::Pc,
+            loud: SoundLook::default().calm,
+            speed: 100,
+            ..SoundLook::default()
+        };
+        config.scenes.push(Scene {
+            name: "Son".into(),
+            entries: vec![SceneEntry {
+                target: ALL_LIGHTS.into(),
+                look: Look::default(),
+                sound: Some(sound.clone()),
+            }],
+        });
+        press(&govee, &mut config, GoveeOp::SceneNext);
+        assert_eq!(rx.recv_timeout(WAIT), Ok(Listen { pc: true, room: false }));
+        bulb.wait_for(&look(true, sound.min, sound.calm));
+        let playing = govee.clone();
+        let (stop, stopped) = crossbeam_channel::bounded::<()>(0);
+        let player = thread::spawn(move || {
+            while stopped.recv_timeout(Duration::from_millis(50)) == Err(RecvTimeoutError::Timeout) {
+                playing.hear(Levels {
+                    pc: Some(0.5),
+                    room: None,
+                });
+            }
+        });
+        bulb.wait_for(&look(true, sound.max, sound.calm));
+        drop(stop);
+        player.join().unwrap();
+        press(&govee, &mut config, GoveeOp::Color { color: WHITE });
+        assert_eq!(rx.recv_timeout(WAIT), Ok(Listen::default()));
+    }
+
+    #[test]
     fn discovery_reply_gives_identifier_address_and_model() {
         let bulb = Bulb::start(look(true, 70, WHITE));
-        let (_govee, _, seen) = linked(&bulb);
+        let (_govee, _, seen) = linked(&bulb, |_| {});
         assert_eq!(
             seen,
             SeenLight {
@@ -379,7 +448,7 @@ mod tests {
             ip: Some("127.0.0.1".into()),
             sku: String::new(),
         };
-        let g = Govee::start_on(ports, vec![light], |_| {});
+        let g = Govee::start_on(ports, vec![light], |_| {}, |_| {});
         for b in 1..=80u8 {
             g.send(GoveeCommand {
                 ids: vec!["A".into()],

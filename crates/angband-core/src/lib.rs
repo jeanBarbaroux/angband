@@ -9,6 +9,7 @@ pub mod govee_import;
 pub mod keyboard;
 pub mod legacy;
 pub mod lighting_pro;
+pub mod sound;
 
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")

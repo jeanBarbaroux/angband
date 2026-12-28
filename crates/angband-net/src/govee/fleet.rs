@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use angband_core::config::Rgb;
 use angband_core::govee::{GoveeAct, GoveeCommand, GoveeLight, Look};
+use angband_core::sound::{Follower, Hearing, Levels, Listen};
 
 use super::protocol::Msg;
 
@@ -21,6 +22,10 @@ const SETTLE: Duration = Duration::from_secs(3);
 const STALE: Duration = Duration::from_secs(10);
 const IDENTIFY: Duration = Duration::from_secs(6);
 const MISSED_POLLS: u32 = 2;
+/// Écart entre deux nuances envoyées à une ampoule qui suit le son.
+const FRAME: Duration = Duration::from_millis(150);
+/// Un changement de couleur plus petit ne se voit pas : inutile de l'envoyer.
+const TINT_STEP: u8 = 3;
 
 const PALETTE: [Rgb; 9] = [
     Rgb(255, 0, 0),
@@ -45,6 +50,7 @@ struct Lamp {
     /// Interrogations restées sans réponse.
     missed: u32,
     restore: Option<(Instant, Look)>,
+    sound: Option<Follower>,
 }
 
 impl Lamp {
@@ -58,6 +64,7 @@ impl Lamp {
             last_command: None,
             missed: 0,
             restore: None,
+            sound: None,
         }
     }
 
@@ -92,6 +99,34 @@ impl Lamp {
             }
         }
         self.last_command = Some(now);
+    }
+
+    /// Suit le son en ce moment ; éteinte, elle attend d'être rallumée.
+    fn follows(&self) -> bool {
+        self.sound.is_some() && self.known.on != Some(false)
+    }
+
+    /// Nuance suivante d'une ampoule qui suit le son. N'allume jamais l'ampoule et ne compte pas
+    /// comme une commande : l'état annoncé (éteinte par l'appli Govee, par exemple) reste écouté.
+    fn follow(&mut self, look: Look) {
+        let far = |a: Rgb, b: Rgb| {
+            let d = [a.0.abs_diff(b.0), a.1.abs_diff(b.1), a.2.abs_diff(b.2)];
+            d.into_iter().any(|d| d >= TINT_STEP)
+        };
+        let change = Look {
+            brightness: look.brightness.filter(|b| self.known.brightness != Some(*b)),
+            color: look.color.filter(|c| self.known.color.is_none_or(|k| far(k, *c))),
+            ..Look::default()
+        };
+        self.known.merge(&change);
+        self.pending.merge(&change);
+        if change.brightness.is_some() {
+            self.repeat.brightness = None;
+        }
+        if change.color.is_some() {
+            self.repeat.color = None;
+            self.repeat.kelvin = None;
+        }
     }
 
     fn busy(&self) -> bool {
@@ -130,6 +165,9 @@ fn pop(look: &mut Look) -> Option<(Msg, Look)> {
 pub struct Fleet {
     lamps: BTreeMap<String, Lamp>,
     next_poll: Instant,
+    hearing: Hearing,
+    last_heard: Instant,
+    last_frame: Instant,
 }
 
 impl Fleet {
@@ -137,6 +175,9 @@ impl Fleet {
         let mut f = Self {
             lamps: BTreeMap::new(),
             next_poll: now,
+            hearing: Hearing::default(),
+            last_heard: now,
+            last_frame: now,
         };
         f.set_lights(lights, now);
         f
@@ -171,16 +212,35 @@ impl Fleet {
             .iter()
             .filter_map(|id| self.lamps.get(id))
             .any(|l| l.known.on.unwrap_or(true));
+        if matches!(cmd.act, GoveeAct::Sound(_)) && self.listening() == Listen::default() {
+            // Rien n'était écouté : repartir d'une oreille neuve.
+            self.hearing = Hearing::default();
+            self.last_heard = now;
+        }
         for id in &cmd.ids {
             let Some(lamp) = self.lamps.get_mut(id) else { continue };
             lamp.restore = None;
             let look = match &cmd.act {
-                GoveeAct::Set(l) => l.clone(),
+                GoveeAct::Set(l) => {
+                    lamp.sound = None;
+                    l.clone()
+                }
+                GoveeAct::Power(on) => Look {
+                    on: Some(*on),
+                    ..Look::default()
+                },
                 GoveeAct::Toggle => Look {
                     on: Some(!any_on),
                     ..Look::default()
                 },
+                GoveeAct::Sound(s) => {
+                    let f = Follower::new(s.clone());
+                    let rest = f.rest();
+                    lamp.sound = Some(f);
+                    rest
+                }
                 GoveeAct::Step(delta) => {
+                    lamp.sound = None;
                     let from = i16::from(lamp.known.brightness.unwrap_or(50));
                     Look {
                         brightness: Some((from + i16::from(*delta)).clamp(1, 100) as u8),
@@ -189,6 +249,39 @@ impl Fleet {
                 }
             };
             lamp.set(&look, now);
+        }
+    }
+
+    /// Ce que les ampoules allumées ont besoin d'entendre.
+    pub fn listening(&self) -> Listen {
+        self.lamps
+            .values()
+            .filter(|l| l.follows())
+            .filter_map(|l| l.sound.as_ref())
+            .map(|s| self.hearing.needs(s.source()))
+            .fold(Listen::default(), |a, b| Listen {
+                pc: a.pc || b.pc,
+                room: a.room || b.room,
+            })
+    }
+
+    /// Niveau du son, mesuré plusieurs fois par seconde tant que `listening` le demande.
+    pub fn hear(&mut self, levels: Levels, now: Instant) {
+        self.hearing.hear(levels, now.duration_since(self.last_heard));
+        self.last_heard = now;
+        let elapsed = now.duration_since(self.last_frame);
+        if elapsed < FRAME {
+            return;
+        }
+        self.last_frame = now;
+        for lamp in self.lamps.values_mut() {
+            // « Identifier » garde la main jusqu'à la fin ; une ampoule introuvable n'accumule rien.
+            if !lamp.follows() || lamp.restore.is_some() || lamp.ip.is_none() {
+                continue;
+            }
+            if let Some(look) = lamp.sound.as_mut().map(|s| s.step(&self.hearing, elapsed)) {
+                lamp.follow(look);
+            }
         }
     }
 
@@ -284,6 +377,7 @@ impl Fleet {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use angband_core::sound::{SoundLook, SoundSource};
 
     const A: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 1);
 
@@ -467,5 +561,89 @@ mod tests {
         f.identify(t);
         let sent = msgs(drain(&mut f, t, t + IDENTIFY + Duration::from_secs(3)));
         assert_eq!(sent.last(), Some(&Msg::Turn(false)));
+    }
+
+    fn sound(source: SoundSource) -> GoveeCommand {
+        cmd(GoveeAct::Sound(SoundLook {
+            source,
+            ..SoundLook::default()
+        }))
+    }
+
+    /// Joue un son constant sur le PC pendant `secs` et rend ce qui part vers l'ampoule.
+    fn play(f: &mut Fleet, from: Instant, secs: f32, pc: f32) -> (Instant, Vec<Msg>) {
+        let mut out = Vec::new();
+        let mut now = from;
+        while now < from + Duration::from_secs_f32(secs) {
+            now += Duration::from_millis(50);
+            f.hear(
+                Levels {
+                    pc: Some(pc),
+                    room: None,
+                },
+                now,
+            );
+            out.extend(f.tick(now).into_iter().map(|(_, m)| m).filter(|m| *m != Msg::Status));
+        }
+        (now, out)
+    }
+
+    #[test]
+    fn sound_moves_the_light_in_small_steps_without_flooding() {
+        let t = Instant::now();
+        let mut f = fleet(t);
+        f.command(&sound(SoundSource::Pc), t);
+        let (_, sent) = play(&mut f, t, 10.0, 0.5);
+        let levels: Vec<u8> = sent
+            .iter()
+            .filter_map(|m| match m {
+                Msg::Brightness(b) => Some(*b),
+                _ => None,
+            })
+            .collect();
+        assert!(levels[0] <= 27, "{levels:?}");
+        assert_eq!(*levels.last().unwrap(), 70);
+        assert!(levels.windows(2).all(|w| w[0].abs_diff(w[1]) <= 9), "{levels:?}");
+        assert!(sent.len() < 150, "{} messages en 10 s", sent.len());
+    }
+
+    #[test]
+    fn listens_only_while_a_lit_lamp_follows_the_sound() {
+        let t = Instant::now();
+        let mut f = fleet(t);
+        let pc = Listen { pc: true, room: false };
+        assert_eq!(f.listening(), Listen::default());
+        f.command(&sound(SoundSource::Pc), t);
+        assert_eq!(f.listening(), pc);
+        f.command(&cmd(GoveeAct::Power(false)), t);
+        assert_eq!(f.listening(), Listen::default());
+        f.command(&cmd(GoveeAct::Toggle), t);
+        assert_eq!(f.listening(), pc, "rallumée, elle retrouve le son");
+        f.command(&bright(10), t);
+        assert_eq!(
+            f.listening(),
+            Listen::default(),
+            "un réglage à la main reprend l'ampoule"
+        );
+    }
+
+    #[test]
+    fn a_lamp_turned_off_elsewhere_stays_off() {
+        let t = Instant::now();
+        let mut f = fleet(t);
+        f.command(&sound(SoundSource::Pc), t);
+        let (now, _) = play(&mut f, t, 5.0, 0.5);
+        f.status(
+            A,
+            Look {
+                on: Some(false),
+                ..Look::default()
+            },
+            now,
+        );
+        play(&mut f, now, 0.5, 0.5); // fin des envois déjà en file
+        let (_, sent) = play(&mut f, now + Duration::from_secs(1), 5.0, 0.5);
+        assert_eq!(sent, []);
+        assert_eq!(f.listening(), Listen::default());
     }
 }

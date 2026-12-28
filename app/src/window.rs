@@ -10,6 +10,7 @@ use angband_core::engine::EngineInput;
 use angband_core::govee::{GoveeAct, Look};
 use angband_core::govee_import::{convert_actions, govee_control_dir};
 use angband_core::legacy::{import_legacy, legacy_save_path};
+use angband_core::sound::SoundLook;
 use angband_keyboard::Status as KeyboardStatus;
 use angband_net::browser::BrowserStatus;
 use angband_net::obs::ObsLists;
@@ -193,14 +194,14 @@ fn govee_identify(state: State<AppState>) {
     state.services.govee.identify();
 }
 
-/// Essaie un état sur une cible, sans rien enregistrer.
+/// Essaie un état, ou le suivi du son, sur une cible, sans rien enregistrer.
 #[tauri::command]
-fn govee_try(state: State<AppState>, target: String, look: Look) -> Result<(), String> {
+fn govee_try(state: State<AppState>, target: String, look: Look, sound: Option<SoundLook>) -> Result<(), String> {
     let cmd = {
         let s = state.shared.lock().unwrap();
         s.config
             .govee
-            .command(&target, GoveeAct::Set(look))
+            .command(&target, sound.map_or(GoveeAct::Set(look), GoveeAct::Sound))
             .map_err(|e| format!("Introuvable : {e}"))?
     };
     state.services.govee.send(cmd);

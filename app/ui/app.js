@@ -665,7 +665,32 @@ function lookEditor(get) {
   ].filter(Boolean);
 }
 
-const tryLook = (target, look) => invoke("govee_try", { target, look }).catch(toast);
+/** Réglages d'une ampoule qui suit le son. */
+function soundEditor(get) {
+  const s = get();
+  const set = (key) => (v) => edit(() => (get()[key] = v));
+  // La plus basse des deux intensités reste sous la plus haute.
+  const limit = (key, other, bound) => (v) =>
+    edit(() => {
+      get()[key] = v;
+      get()[other] = bound(get()[other], v);
+    });
+  const settle = (el) => {
+    el.addEventListener("change", () => draw());
+    return el;
+  };
+  return [
+    field("Écouter", select(s.source, m.SOUND_SOURCES, set("source"))),
+    field("Au calme", color(s.calm, set("calm"))),
+    field("Au plus fort", color(s.loud, set("loud"))),
+    field("Intensité au calme", settle(range(s.min, 1, 100, limit("min", "max", Math.max)))),
+    field("Intensité au plus fort", settle(range(s.max, 1, 100, limit("max", "min", Math.min)))),
+    field("Réactivité", range(s.speed, 0, 100, set("speed"))),
+    h("p.hint", null, "Une réactivité basse donne des variations lentes. Angband ne lit que le niveau du micro : rien n'est enregistré."),
+  ];
+}
+
+const tryLook = (target, look, sound = null) => invoke("govee_try", { target, look, sound }).catch(toast);
 
 /** Renomme avec `fn(avant, après)` et garde l'élément ouvert. */
 function nameField(value, fn, follow = true) {
@@ -757,7 +782,7 @@ function lookHead(list, item, tryIt) {
 function sceneDetail(scene) {
   const entries = () => govee().scenes.find((s) => s.name === scene.name).entries;
   return [
-    ...lookHead("scenes", scene, () => entries().forEach((e) => tryLook(e.target, e.look))),
+    ...lookHead("scenes", scene, () => entries().forEach((e) => tryLook(e.target, e.look, e.sound))),
     h(
       "section",
       null,
@@ -767,10 +792,16 @@ function sceneDetail(scene) {
           "div.entry",
           null,
           field("Pour", lightPicker(e.target, (v) => edit(() => (entries()[i].target = v), true))),
-          ...lookEditor(() => entries()[i].look),
+          checkRow("Suivre le son", Boolean(e.sound), (on) =>
+            edit(() => {
+              if (on) entries()[i].sound = m.softSound();
+              else delete entries()[i].sound;
+            }, true),
+          ),
+          ...(e.sound ? soundEditor(() => entries()[i].sound) : lookEditor(() => entries()[i].look)),
           h("div.under", null, button("Retirer", () => edit(() => entries().splice(i, 1), true))),
         );
-        box.style.setProperty("--c", m.lookColor(e.look) ?? "var(--edge)");
+        box.style.setProperty("--c", m.lookColor(m.entryLook(e)) ?? "var(--edge)");
         return box;
       }),
       button("Ajouter des ampoules", () => edit(() => entries().push({ target: m.ALL_LIGHTS, look: { color: "#ff8000" } }), true)),
@@ -807,9 +838,10 @@ const LISTS = {
   },
   scenes: {
     title: "Scènes",
-    items: (g) => g.scenes.map((s) => [s.name, s.name, "", s.entries.map((e) => e.look), s]),
+    items: (g) => g.scenes.map((s) => [s.name, s.name, "", s.entries.map(m.entryLook), s]),
     detail: sceneDetail,
     add: (g) => addLook(g.scenes, "Scène", { entries: [{ target: m.ALL_LIGHTS, look: { color: "#ff8000" } }] }),
+    addSound: (g) => addLook(g.scenes, "Ambiance sonore", { entries: [{ target: m.ALL_LIGHTS, look: { color: "#ff8000" }, sound: m.softSound() }] }),
   },
   presets: {
     title: "Presets",
@@ -832,8 +864,13 @@ function search() {
 
 function goveeView() {
   const g = govee();
-  const left = Object.entries(LISTS).map(([list, def]) =>
-    h(
+  const left = Object.entries(LISTS).map(([list, def]) => {
+    const add = (label, make, title = "") => {
+      const b = button(label, () => edit(() => (opened = { list, key: make(govee()) }), true));
+      b.title = title;
+      return b;
+    };
+    return h(
       "div.list",
       null,
       h(
@@ -842,7 +879,7 @@ function goveeView() {
         h("h2", null, def.title),
         list === "lights"
           ? button("Chercher", search)
-          : button("Ajouter", () => edit(() => (opened = { list, key: def.add(govee()) }), true)),
+          : h("span.adds", null, add("Ajouter", def.add), def.addSound && add("Sonore", def.addSound, "Ajouter une scène qui suit le son")),
       ),
       ...def.items(g).map(([key, name, note, looks]) =>
         pressed(
@@ -853,8 +890,8 @@ function goveeView() {
           opened.list === list && opened.key === key,
         ),
       ),
-    ),
-  );
+    );
+  });
   const item = LISTS[opened.list].items(g).find(([key]) => key === opened.key);
   const right = item ? LISTS[opened.list].detail(item[4]) : goveeHome(g);
   return split("library", left, right);
