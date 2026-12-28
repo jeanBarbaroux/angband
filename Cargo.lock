@@ -124,6 +124,7 @@ version = "0.2.0"
 dependencies = [
  "angband-core",
  "angband-hid",
+ "crossbeam-channel",
  "tracing",
  "windows 0.61.3",
  "windows-core 0.61.2",

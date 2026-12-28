@@ -177,10 +177,21 @@ fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let handle = app.clone();
     let kb_tx = eng_tx.clone();
     let kb_app = app.clone();
-    let services = Services {
-        govee: Govee::start(config.govee.lights.clone(), move |light| {
+    // Ampoules qui suivent le son : elles demandent quoi écouter, et reçoivent les niveaux.
+    let (listen_tx, listen_rx) = crossbeam_channel::unbounded();
+    let govee = Govee::start(
+        config.govee.lights.clone(),
+        move |light| {
             let _ = seen.send(EngineInput::GoveeSeen(vec![light]));
-        }),
+        },
+        move |listen| {
+            let _ = listen_tx.send(listen);
+        },
+    );
+    let lamps = govee.clone();
+    angband_win::meter::start(listen_rx, move |levels| lamps.hear(levels))?;
+    let services = Services {
+        govee,
         obs: Obs::start(config.settings.obs.clone()),
         voicemeeter: Arc::new(Mutex::new(Voicemeeter::new(config.settings.voicemeeter.clone()))),
         browser: Browser::start(&config.settings.browser, move |status| {

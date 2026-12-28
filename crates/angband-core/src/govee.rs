@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::config::Rgb;
+use crate::sound::SoundLook;
 
 /// Cible spéciale : toutes les ampoules connues.
 pub const ALL_LIGHTS: &str = "*";
@@ -107,6 +108,18 @@ pub struct Scene {
 pub struct SceneEntry {
     pub target: String,
     pub look: Look,
+    /// Suit le son au lieu d'appliquer `look`, gardé pour le jour où on y revient.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<SoundLook>,
+}
+
+impl SceneEntry {
+    fn act(&self) -> GoveeAct {
+        match &self.sound {
+            Some(s) => GoveeAct::Sound(s.clone()),
+            None => GoveeAct::Set(self.look.clone()),
+        }
+    }
 }
 
 /// Ce que fait un bouton sur sa cible (les scènes portent leurs propres cibles).
@@ -136,8 +149,13 @@ pub struct GoveeCommand {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GoveeAct {
+    /// Fixe l'état ; une ampoule qui suivait le son s'arrête.
     Set(Look),
+    /// Allume ou éteint. Une ampoule qui suit le son le retrouve en se rallumant.
+    Power(bool),
     Toggle,
+    /// Suit le son jusqu'au prochain réglage.
+    Sound(SoundLook),
     Step(i8),
 }
 
@@ -237,10 +255,7 @@ impl GoveeConfig {
     pub fn plan(&mut self, target: &str, op: &GoveeOp) -> Result<Vec<GoveeCommand>, String> {
         let set = |look: Look| GoveeAct::Set(look);
         let act = match op {
-            GoveeOp::On | GoveeOp::Off => set(Look {
-                on: Some(*op == GoveeOp::On),
-                ..Look::default()
-            }),
+            GoveeOp::On | GoveeOp::Off => GoveeAct::Power(*op == GoveeOp::On),
             GoveeOp::Toggle => GoveeAct::Toggle,
             GoveeOp::Brightness { delta } => GoveeAct::Step(*delta),
             GoveeOp::Color { color } => set(Look {
@@ -289,7 +304,7 @@ impl GoveeConfig {
         let cmds: Vec<GoveeCommand> = s
             .entries
             .iter()
-            .filter_map(|e| self.command(&e.target, GoveeAct::Set(e.look.clone())).ok())
+            .filter_map(|e| self.command(&e.target, e.act()).ok())
             .collect();
         if cmds.is_empty() {
             return Err(format!("ampoules de la scène « {name} »"));
@@ -359,6 +374,7 @@ mod tests {
             entries: vec![SceneEntry {
                 target: "salon".into(),
                 look: color(c),
+                sound: None,
             }],
         };
         GoveeConfig {
@@ -420,6 +436,22 @@ mod tests {
         let cmds = c.plan(ALL_LIGHTS, &GoveeOp::SceneNext).unwrap();
         assert_eq!(c.current_scene.as_deref(), Some("orange"));
         assert_eq!(cmds[0].ids, ["A", "B"]);
+    }
+
+    #[test]
+    fn sound_entry_follows_the_sound_instead_of_its_look() {
+        let mut c = cfg();
+        c.scenes[0].entries[0].sound = Some(SoundLook::default());
+        let cmds = c.plan(ALL_LIGHTS, &GoveeOp::Scene { name: "orange".into() }).unwrap();
+        assert_eq!(cmds[0].act, GoveeAct::Sound(SoundLook::default()));
+    }
+
+    #[test]
+    fn scenes_saved_before_sound_still_load() {
+        let old = r##"{"target":"salon","look":{"color":"#ff8000"}}"##;
+        let e: SceneEntry = serde_json::from_str(old).unwrap();
+        assert_eq!(e.sound, None);
+        assert_eq!(serde_json::to_string(&e).unwrap(), old);
     }
 
     #[test]

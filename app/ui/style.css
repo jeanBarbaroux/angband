@@ -199,6 +199,7 @@ button[aria-pressed="true"] { --sunk-accent: inset 3px 3px 7px #0006, inset -2px
 button.main:active { box-shadow: inset 3px 3px 7px #0006; }
 button.danger { color: var(--alert); }
 /* Sans relief tant qu'on ne les touche pas. */
+.adds { display: flex; }
 .item, .menu div button, .list header button { background: none; box-shadow: none; color: var(--ink-soft); }
 .item { color: var(--ink); }
 .item:hover, .menu div button:hover, .list header button:hover { background: var(--veil); color: var(--ink); }

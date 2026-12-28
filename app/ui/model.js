@@ -384,6 +384,19 @@ export function faceColor(lighting, light, value, order) {
   return shownColor(light, value);
 }
 
+/** Ce que les ampoules écoutent quand elles suivent le son. */
+export const SOUND_SOURCES = [
+  ["auto", "Le PC, ou la pièce quand il se tait"],
+  ["pc", "Le son du PC"],
+  ["room", "Le son de la pièce (micro)"],
+];
+
+/** Réglage de départ : visible, sans clignoter ; mêmes valeurs que `SoundLook` côté Rust. */
+export const softSound = () => ({ source: "auto", calm: "#ff7a28", loud: "#d64896", min: 15, max: 90, speed: 50 });
+
+/** État montré en aperçu pour une ligne de scène. */
+export const entryLook = (entry) => (entry.sound ? { color: entry.sound.loud } : entry.look);
+
 /** Couleur d'aperçu d'un état d'ampoule ; `null` si elle est éteinte. */
 export function lookColor(look) {
   if (look.on === false) return null;

@@ -11,6 +11,7 @@ hw = []
 [dependencies]
 angband-core.workspace = true
 angband-hid.workspace = true
+crossbeam-channel.workspace = true
 tracing.workspace = true
 windows-core = "0.61"
 

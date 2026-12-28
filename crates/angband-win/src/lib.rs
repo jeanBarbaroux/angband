@@ -5,6 +5,7 @@ pub mod backend;
 pub mod focus;
 pub mod input;
 pub mod layout;
+pub mod meter;
 mod policy_config;
 pub mod process;
 pub mod voicemeeter;

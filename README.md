@@ -4,7 +4,7 @@ Le centre de commande du PC et de l'appartement, sous Windows. Logiciel libre é
 
 - une **PCPanel Pro** : volume par application ou par site, périphériques audio, touches média, raccourcis, éclairage, trois gestes par bouton (clic, maintien, double-clic) et profils liés aux applications ;
 - un clavier **ZSA Moonlander** : touches, couches, macros, couleurs, et passage entre bépo, azerty et qwerty, sans Oryx ;
-- des ampoules **Govee**, sur le réseau local ;
+- des ampoules **Govee**, sur le réseau local, avec des scènes qui suivent en douceur le son du PC ou de la pièce ;
 - OBS et Voicemeeter.
 
 Le fabricant PCPanel ayant fermé, son logiciel ne reçoit plus de mises à jour. Angband est une réécriture complète qui reprend ses fonctions et importe automatiquement la configuration existante (`save.json`).

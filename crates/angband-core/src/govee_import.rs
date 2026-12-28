@@ -224,6 +224,7 @@ fn scene_entries(v: &Value, default_target: &str, cfg: &GoveeConfig) -> Vec<Scen
     let one = |target: &str, look: Look| SceneEntry {
         target: target.to_owned(),
         look,
+        sound: None,
     };
     // Forme de GoveeControl : un état par défaut, remplacé en entier pour les ampoules citées.
     // Celles qui sont hors du groupe des scènes ne sont pas touchées.
